@@ -1,0 +1,184 @@
+% The MOTHFORM manual. Make it with make-manual.sh.
+\documentclass[11pt]{article}
+\usepackage[a5paper, margin=16mm, top=15mm, bottom=17mm]{geometry}
+\usepackage{fontspec, graphicx, tikz, titlesec, booktabs, tabularx, enumitem, fancyhdr, calc}
+\usepackage[hidelinks, pdftitle={MOTHFORM: the manual}, pdfauthor={Astrid Motilla}]{hyperref}
+
+% the colors of the program, see src/theme.lisp
+\definecolor{paper}{HTML}{F4EAD6}
+\definecolor{ink}{HTML}{4A3728}
+\definecolor{bar}{HTML}{E6D6B5}
+\definecolor{red}{HTML}{C8452C}
+\definecolor{green}{HTML}{6E7F35}
+\definecolor{blue}{HTML}{4A6E82}
+
+\setmainfont{text}[Path=clips/, Extension=.ttf, BoldFont=bold] % made by make-manual.sh
+\setmonofont{DejaVuSansMono.ttf}[Path=../data/font/, Scale=0.8]
+\pagecolor{paper}\color{ink}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\linespread{0.92}
+\setlist{leftmargin=1.5em, itemsep=2pt, topsep=2pt, parsep=0pt}
+\titleformat{\section}{\color{red}\fontsize{21}{23}\selectfont\bfseries}{}{0pt}{}
+\titlespacing{\section}{0pt}{0pt}{4pt}
+\titleformat{\subsection}{\color{blue}\large\bfseries}{}{0pt}{}
+\titlespacing{\subsection}{0pt}{8pt}{1pt}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[C]{\small\color{ink}\thepage}
+
+% a picture of the program, with round corners; trim= cuts it (left bottom right top)
+\newcommand{\shot}[2][width=\linewidth-1pt]{\par\vspace{3pt}{\centering
+  \sbox0{\includegraphics[clip, #1]{pictures/#2.png}}%
+  \begin{tikzpicture}
+    \begin{scope}\clip[rounded corners=6pt] (0,0) rectangle (\wd0,\ht0);
+      \node[inner sep=0, anchor=south west] at (0,0) {\usebox0};\end{scope}
+    \draw[ink, line width=0.8pt, rounded corners=6pt] (0,0) rectangle (\wd0,\ht0);
+  \end{tikzpicture}\par}\vspace{3pt}}
+% one of the friends saying something
+\newcommand{\says}[2]{\par\vspace{4pt}\begin{tikzpicture}[baseline]
+    \node[inner sep=0] (who) at (0,0) {\includegraphics[height=17mm]{clips/#1.pdf}};
+    \node[fill=bar, rounded corners=7pt, inner sep=7pt, text width=0.75\linewidth, anchor=west] at (1.15,0) {#2};
+  \end{tikzpicture}\par}
+\newcommand{\key}[1]{\tikz[baseline=(k.base)]\node[draw=ink, fill=white, rounded corners=2.5pt, inner xsep=4pt, inner ysep=1.5pt, font=\small](k){#1};}
+\newcommand{\button}[1]{\tikz[baseline=(k.base)]\node[draw=ink, fill=bar, rounded corners=4pt, inner xsep=5pt, inner ysep=1.5pt, font=\small](k){#1};}
+
+\begin{document}
+\thispagestyle{empty}
+\vspace*{2mm}
+{\centering
+  \includegraphics[width=36mm]{clips/icon.png}\par\vspace{5mm}
+  {\fontsize{42}{42}\selectfont\bfseries MOTHFORM\par}\vspace{1mm}
+  {\Large the manual\par}\vspace{9mm}
+  \shot[width=0.74\linewidth]{wizard}\vspace{3mm}
+  \foreach \who in {ball,box,ring,cone}{\includegraphics[height=20mm]{clips/\who.pdf}\hspace{3mm}}\par
+  \vspace{5mm} {\small Astrid Motilla, \version\par}}
+\newpage
+
+\section{Hello!}
+MOTHFORM is a small 3D program. You take simple shapes, put them on a sheet of paper, and turn them into wizards, robots, or anything you like.
+
+\shot{first-page}
+\begin{itemize}
+  \item \textbf{In the middle} are ready-made examples. Click one to open it.
+  \item \textbf{At the bottom} is the tray, with the four shapes.
+  \item \textbf{At the top} are the buttons for your page.
+\end{itemize}
+\says{ball}{You can't break anything. If something goes wrong, press \button{Undo}, or \key{Ctrl} \key{Z}.}
+
+\subsection{Install it}
+Open the file \texttt{MOTHFORM.flatpak} and press Install, or type this in a terminal, in the folder where the file is:
+
+\texttt{flatpak install --user MOTHFORM.flatpak}
+
+You need Linux with Flatpak.
+\newpage
+
+\section{Your first shape}
+\textbf{Drag a shape} from the tray onto the paper. A click works too. Click a shape on the paper to pick it, and this appears:
+\shot[trim=480 270 200 150, width=\linewidth-1pt]{panel}
+\begin{itemize}
+  \item \textbf{Move it:} drag the shape along the paper. Pull the {\color{green}\textbf{green}} arrow to lift it, or the {\color{red}\textbf{red}} and {\color{blue}\textbf{blue}} ones to go straight.
+  \item \textbf{Resize it:} drag a corner of the red frame.
+  \item \textbf{Change it:} move the sliders and pick a color.
+  \item \button{Copy} makes another one, and \button{Delete} takes it away.
+\end{itemize}
+\says{cone}{Click \textbf{more...} for extra sliders. My favorite is \textbf{Tip}: it cuts off my point!}
+\newpage
+
+\section{Turn it}
+Press \button{Turn} below the shape. The arrows become three rings. Drag a ring, and the shape turns that way.
+\shot[trim=480 270 200 150, width=\linewidth-1pt]{turn}
+Hold \key{Shift} while you drag to turn in steps of 15 degrees. That makes it easy to get things straight. Press \button{Move} to get the arrows back.
+\says{ring}{To lay me flat, like the edge of a hat, turn me 90 degrees with the red ring.}
+\newpage
+
+\section{Stick shapes together}
+Click a shape, then hold \key{Shift} and click some more. Press \button{Group}, and they stay together from now on.
+\shot[trim=420 270 140 160, width=\linewidth-1pt]{several}
+\begin{itemize}
+  \item Click any part to pick the whole group.
+  \item \textbf{Double-click} a part to change only that part.
+  \item \button{Ungroup} takes the group apart again.
+\end{itemize}
+\says{box}{Let your shapes overlap a little. It looks better, and it prints better too.}
+\newpage
+
+\section{Look around}
+\begin{itemize}
+  \item \textbf{Turn the view:} drag the empty paper.
+  \item \textbf{Move the view:} drag with the right mouse button, or use the arrow keys. On a touchpad, hold \key{Shift} and drag the empty paper.
+  \item \textbf{Zoom:} scroll.
+  \item \textbf{Lost?} Press \button{Center view}.
+\end{itemize}
+
+\vspace{4mm}
+\section{Keep it}
+\button{Save} asks for a name the first time. Your scenes go into a folder called \textbf{MOTHFORM}, inside your documents. \button{Open} brings them back.
+
+\button{New} starts another page, empty or from an example:
+\shot[trim=310 270 310 160, width=0.9\linewidth]{new}
+A page without a name isn't lost right away: the last one waits for you as \textbf{Last time}. It's only one page, so save what you want to keep.
+\newpage
+
+\section{Take it with you}
+\button{Export} makes something you can use outside MOTHFORM:
+\shot[trim=330 390 330 100, width=\linewidth-1pt]{export}
+\begin{description}[leftmargin=0pt, itemsep=2pt, topsep=2pt]
+  \item[Picture] saves what you see, without buttons or lines. For a bigger picture, make the window bigger.
+  \item[3D file] is for Blender and other 3D programs. It makes two files, the shapes (\texttt{.obj}) and their colors (\texttt{.mtl}). Keep them together.
+  \item[3D print] makes one \texttt{.stl} file without colors. One unit is one centimeter, so a ball of size 3 will be 3 cm wide.
+\end{description}
+\says{ball}{Exporting is not saving! Save as well if you want to keep working on it.}
+\newpage
+
+\section{All the keys}
+{\renewcommand{\arraystretch}{1.28}
+\begin{tabularx}{\linewidth}{@{}l X@{}}
+  \key{Ctrl} \key{Z} & undo \\
+  \key{Ctrl} \key{Shift} \key{Z} & redo \\
+  \key{Ctrl} \key{N} & new page \\
+  \key{Ctrl} \key{O} & open \\
+  \key{Ctrl} \key{S} & save \\
+  \key{Ctrl} \key{Shift} \key{S} & save with another name \\
+  \key{Ctrl} \key{E} & export \\
+  \key{Ctrl} \key{A} & pick all the shapes \\
+  \key{Ctrl} \key{D} & copy \\
+  \key{Ctrl} \key{G} & group \\
+  \key{Ctrl} \key{Shift} \key{G} & ungroup \\
+  \key{Delete} & delete \\
+  \key{Esc} & pick nothing \\
+  arrow keys & move the view \\
+  \key{Tab} & the old menus of kons-9, and back \\
+\end{tabularx}}
+\newpage
+
+\section{For the curious}
+Every shape is also a line of Lisp. Click \textbf{more...} to see it:
+\shot[trim=560 240 200 150, width=0.86\linewidth]{more}
+Scene files are made of the same lines, so you can write one in any text editor. This is a snowman:
+
+\vspace{3pt}{\ttfamily\obeylines\parskip=0pt
+(ball :size 2 :color \#xf4ead6 :at (0 0 0))
+(ball :size 1.4 :color \#xf4ead6 :at (0 1.7 0))
+(cone :width 0.25 :height 0.7 :turn (90 0 0)
+\ \ \ \ \ \ :color \#xc8452c :at (0 2.4 0.6))
+}
+
+Save it with a name that ends in \texttt{.moth}, and open it. If you run MOTHFORM from its source code, you can also type these lines while it is open. Put a \texttt{'} before each list, as in \texttt{:at '(0 0 0)}.
+\newpage
+
+\section{Help us find the way}
+MOTHFORM is very young, and it can still become many things. The best help is to \textbf{use it and tell us how it went}:
+\begin{itemize}
+  \item What did you try to make?
+  \item Where did you get stuck?
+  \item What do you wish it could do?
+\end{itemize}
+There are no wrong answers. ``I didn't understand this button'' is one of the most useful things you can say.
+
+\vspace{3mm}
+{\centering\foreach \who in {ball,box,ring,cone}{\includegraphics[height=24mm]{clips/\who.pdf}\hspace{3mm}}\par
+\vspace{1mm}{\Large\bfseries\color{red}Thank you!\par}}
+
+\vfill
+{\small MOTHFORM is made by Astrid Motilla. It is based on kons-9 by Kaveh Kardan and its contributors, and it is free software under the MIT license.\par}
+\end{document}

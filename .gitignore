@@ -11,3 +11,8 @@
 # made by flatpak/make-flatpak.sh
 /MOTHFORM.flatpak
 /flatpak/lisp-libraries/
+
+# made by media/make-video.sh
+/media/clips/
+/MOTHFORM-video.mp4
+__pycache__/
