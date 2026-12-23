@@ -45,7 +45,8 @@
 (defclass specimen (polyhedron)
   ((kind :accessor kind :initarg :kind)
    (settings :accessor settings :initarg :settings) ;plist
-   (hue :accessor hue :initarg :hue :initform (first *swatches*))))
+   (hue :accessor hue :initarg :hue :initform (first *swatches*))
+   (group :accessor group :initarg :group :initform nil))) ;shapes with the same number stick together
 
 (defmethod initialize-instance :after ((s specimen) &rest initargs)
   (declare (ignore initargs))
@@ -210,28 +211,70 @@ middle stays put, and if it was standing on the paper it still is."
       (translate-by s (p! 0 (- (height-above-paper s)) 0)))
     s))
 
-(defun turn-from (s start axis angle)
-  "Turn S around one of the scene's axes by ANGLE degrees, counted from the angles START."
-  (change-in-place s (lambda ()
-                       (rotate-to s (matrix-angles
-                                     (matrix-multiply (angles-matrix start)
-                                                      (make-axis-rotation-matrix
-                                                       (coerce (radians angle) 'single-float)
-                                                       (elt (list +x-axis+ +y-axis+ +z-axis+) axis))))))))
+;;; Turning and resizing work on any number of shapes at once. They always start
+;;; from how things were when the drag began, so nothing drifts.
 
-(defun resize-from (s start factor)
-  "Make S FACTOR times as big as it was with the settings START."
-  (let ((lengths (loop for setting in (kind-settings (kind s))
-                       when (setting-length? setting) collect (first setting))))
-    ;; all lengths change together, so stop before any gets too small or big
-    (let ((factor (clamp factor
-                         (loop for key in lengths maximize (/ 0.05 (getf start key)))
-                         (loop for key in lengths minimize (/ 20.0 (getf start key))))))
-      (change-in-place s (lambda ()
-                           (dolist (key lengths)
-                             (setf (getf (settings s) key)
-                                   (/ (round (* factor (getf start key)) 0.01) 100.0)))
-                           (rebuild s))))))
+(defun selection-center (shapes)
+  (if (rest shapes)
+      (multiple-value-bind (lo hi) (selection-bounds shapes) (p-average lo hi))
+      (shape-center (first shapes))))
+
+(defun selection-bounds (shapes)
+  (let ((corners (loop for s in shapes
+                       append (multiple-value-list (get-bounds-world s)))))
+    (points-bounds (coerce corners 'vector))))
+
+(defstruct pose pivot standing? parts) ;parts: (shape angles offset settings) ...
+
+(defun take-pose (shapes)
+  (make-pose :pivot (selection-center shapes)
+             :standing? (< (abs (loop for s in shapes minimize (height-above-paper s))) 0.005)
+             :parts (loop for s in shapes
+                          collect (list s (turn-angles s) (offset (translate (transform s)))
+                                        (when (typep s 'specimen) (copy-list (settings s)))))))
+
+(defvar *drag-center* nil)     ;middle of the shapes while they are turned or resized
+
+(defun settle (pose)
+  "Put shapes that were standing on the paper back on it."
+  (let* ((shapes (mapcar #'first (pose-parts pose)))
+         (lift (if (pose-standing? pose)
+                   (- (loop for s in shapes minimize (height-above-paper s)))
+                   0)))
+    (dolist (s shapes) (translate-by s (p! 0 lift 0)))
+    (setf *drag-center* (p:+ (pose-pivot pose) (p! 0 lift 0)))))
+
+(defun turn-from (pose axis angle)
+  "Turn the shapes of POSE around one of the scene's axes by ANGLE degrees."
+  (let ((turn (make-axis-rotation-matrix (coerce (radians angle) 'single-float)
+                                         (elt (list +x-axis+ +y-axis+ +z-axis+) axis)))
+        (pivot (pose-pivot pose)))
+    (loop for (s angles place) in (pose-parts pose)
+          do (rotate-to s (matrix-angles (matrix-multiply (angles-matrix angles) turn)))
+             (translate-to s (p:+ pivot (transform-point (p:- place pivot) turn))))
+    (settle pose)))
+
+(defun length-keys (s)
+  (loop for setting in (kind-settings (kind s))
+        when (setting-length? setting) collect (first setting)))
+
+(defun resize-from (pose factor)
+  "Make the shapes of POSE FACTOR times as big."
+  ;; everything changes together, so stop before any part gets too small or big
+  (let* ((pivot (pose-pivot pose))
+         (lengths (loop for (s nil nil start) in (pose-parts pose)
+                        append (loop for key in (length-keys s) collect (getf start key))))
+         (factor (coerce (clamp factor
+                                (loop for l in lengths maximize (min 1.0 (/ 0.05 l)))
+                                (loop for l in lengths minimize (max 1.0 (/ 20.0 l))))
+                         'single-float)))
+    (loop for (s nil place start) in (pose-parts pose)
+          do (dolist (key (length-keys s))
+               (setf (getf (settings s) key)
+                     (max 0.05 (/ (round (* factor (getf start key)) 0.01) 100.0))))
+             (rebuild s)
+             (translate-to s (p:+ pivot (p:scale (p:- place pivot) factor))))
+    (settle pose)))
 
 ;;;; table state ---------------------------------------------------------------
 
@@ -243,6 +286,7 @@ middle stays put, and if it was standing on the paper it still is."
 (defvar *pending-drop* nil)    ;(kind x y) shape let go of over the paper
 (defvar *show-more?* nil)
 (defvar *frame* nil)           ;selected shape on screen: (left top right bottom)
+(defvar *part-frames* '())     ;the same for each selected shape
 (defvar *reach* nil)           ;the frame and the arrows or rings around it: the same four
 (defvar *mode* :move)          ;what the handles on a shape do, :move or :turn
 (defvar *rings* nil)           ;for :turn, three circles on screen: lists of (point . in-front?)
@@ -258,9 +302,48 @@ middle stays put, and if it was standing on the paper it still is."
 
 (defun table-scene () (scene *scene-view*))
 (defun table-shape () (selected-shape (table-scene)))
-(defun select-only (shape)
+(defun table-shapes () (selected-shapes (table-scene)))
+(defun all-shapes () (children-as-list (shape-root (table-scene))))
+(defun select-these (shapes)
   (clear-selection (table-scene))
-  (when shape (add-to-selection (table-scene) shape)))
+  (dolist (s shapes) (add-to-selection (table-scene) s)))
+(defun select-only (shape) (select-these (when shape (list shape))))
+
+;;; groups
+
+(defun members-of (shape)
+  "SHAPE and everything grouped with it."
+  (if (and (typep shape 'specimen) (group shape))
+      (remove-if-not (lambda (s) (and (typep s 'specimen) (eql (group s) (group shape))))
+                     (all-shapes))
+      (list shape)))
+
+(defun selected-group? ()
+  "True when exactly one whole group is selected."
+  (let ((shapes (table-shapes)))
+    (and (rest shapes)
+         (null (set-exclusive-or shapes (members-of (first shapes)))))))
+
+(defun new-group-number ()
+  (1+ (loop for s in (all-shapes)
+            maximize (or (and (typep s 'specimen) (group s)) 0))))
+
+(defun can-group? ()
+  (and (rest (table-shapes)) (every (lambda (s) (typep s 'specimen)) (table-shapes))
+       (not (selected-group?))))
+
+(defun group-selected ()
+  (when (can-group?)
+    (remember)
+    (let ((number (new-group-number)))
+      (dolist (s (table-shapes)) (setf (group s) number)))
+    (note "Grouped ~d shapes" (length (table-shapes)))))
+
+(defun ungroup-selected ()
+  (when (some (lambda (s) (and (typep s 'specimen) (group s))) (table-shapes))
+    (remember)
+    (dolist (s (table-shapes)) (when (typep s 'specimen) (setf (group s) nil)))
+    (note "Ungrouped")))
 
 ;;; undo: remember every shape on the table with its place and settings
 
@@ -270,20 +353,23 @@ middle stays put, and if it was standing on the paper it still is."
         collect (list s
                       (when (typep x 'euler-transform)
                         (list (offset (translate x)) (angles (rotate x)) (scaling (scale x))))
-                      (when (typep s 'specimen) (list (copy-list (settings s)) (hue s))))))
+                      (when (typep s 'specimen) (list (copy-list (settings s)) (hue s) (group s))))))
 
 (defun restore-snapshot (snapshot)
-  (let ((selected (table-shape)))
+  (let ((selected (table-shapes)))
     (set-children (shape-root (table-scene)) (mapcar #'first snapshot))
     (loop for (s place look) in snapshot
-          do (when (and look (not (equal look (list (settings s) (hue s)))))
-               (setf (settings s) (copy-list (first look)) (hue s) (second look))
-               (rebuild s))
+          do (when look
+               (destructuring-bind (settings hue group) look
+                 (setf (group s) group)
+                 (unless (and (equal settings (settings s)) (= hue (hue s)))
+                   (setf (settings s) (copy-list settings) (hue s) hue)
+                   (rebuild s))))
              (when place
                (translate-to s (first place))
                (rotate-to s (second place))
                (scale-to s (third place))))
-    (select-only (and (find selected snapshot :key #'first) selected))))
+    (select-these (remove-if-not (lambda (s) (find s snapshot :key #'first)) selected))))
 
 (defun remember (&optional (snapshot (table-snapshot)))
   (push snapshot *undo*)
@@ -328,10 +414,23 @@ middle stays put, and if it was standing on the paper it still is."
     (delete-selection (table-scene))))
 
 (defun copy-selected ()
-  (let ((s (table-shape)))
-    (when (typep s 'specimen)
-      (place-specimen (rotate-to (make-specimen (kind s) (settings s) (hue s)) (turn-angles s))
-                      (p:+ (offset (translate (transform s))) (p! 1 0 1))))))
+  (let ((shapes (remove-if-not (lambda (s) (typep s 'specimen)) (table-shapes)))
+        (new-numbers '()) (next (new-group-number)))
+    (when shapes
+      (remember)
+      (select-these
+       (loop for s in shapes
+             for copy = (make-specimen (kind s) (settings s) (hue s))
+             do (rotate-to copy (turn-angles s))
+                (translate-to copy (p:+ (offset (translate (transform s))) (p! 1 0 1)))
+                ;; copies of a group become a group of their own
+                (when (and (group s) (rest (intersection (members-of s) shapes)))
+                  (unless (assoc (group s) new-numbers)
+                    (push (cons (group s) next) new-numbers)
+                    (incf next))
+                  (setf (group copy) (cdr (assoc (group s) new-numbers))))
+                (add-shape (table-scene) copy)
+             collect copy)))))
 
 (defun change-setting (s key value)
   (unless (eql value (getf (settings s) key))
@@ -355,13 +454,14 @@ middle stays put, and if it was standing on the paper it still is."
   (if (listp turn) (apply #'p! turn) (p! 0 turn 0)))
 
 (defun place-from-prompt (kind settings)
-  (let ((known (list* :at :turn :color (mapcar #'first (kind-settings kind)))))
+  (let ((known (list* :at :turn :color :group (mapcar #'first (kind-settings kind)))))
     (loop for key in settings by #'cddr
           unless (member key known)
             do (error "~(~a~) has no setting ~(~s~). It knows: ~(~{~s~^ ~}~)" kind key known)))
-  (let ((at (getf settings :at)))
-    (place-specimen (rotate-to (make-specimen kind settings (getf settings :color (first *swatches*)))
-                               (turn-point (getf settings :turn 0)))
+  (let ((at (getf settings :at))
+        (s (make-specimen kind settings (getf settings :color (first *swatches*)))))
+    (setf (group s) (getf settings :group))
+    (place-specimen (rotate-to s (turn-point (getf settings :turn 0)))
                     (if at (apply #'p! at) (free-spot)))))
 
 (defun ball (&rest settings) "Example: (ball :size 2 :at '(0 0 0))" (place-from-prompt :ball settings))
@@ -395,6 +495,7 @@ middle stays put, and if it was standing on the paper it still is."
                          ((not (equal y "0")) (list (format nil ":turn ~a" y)))))
                  (unless (= (hue s) (first *swatches*))
                    (list (format nil ":color #x~(~6,'0x~)" (hue s))))
+                 (when (group s) (list (format nil ":group ~d" (group s))))
                  (list (format nil ":at ~a(~{~a~^ ~})" quote (mapcar #'exact-number (point->list at)))))))
     (append (list (format nil "(~(~a~)" (kind s)))
             (loop for (word . more) on words
@@ -434,8 +535,8 @@ middle stays put, and if it was standing on the paper it still is."
 
 (defun turn-shape (x y dx dy)
   "Turn the selected shape by following the ring being dragged."
-  (let ((s (table-shape)))
-    (when (and s *rings*)
+  (progn
+    (when *rings*
       (destructuring-bind (axis start turned) (rest *drag*)
         (let* ((ring (elt *rings* axis)) (mouse (p! x y 0)) (step (/ 360.0 (1- (length ring))))
                ;; which way and how fast the ring runs on screen, where the mouse is
@@ -451,7 +552,7 @@ middle stays put, and if it was standing on the paper it still is."
                                     (* speed speed)))))
           (drag-changes-scene)
           (setf (fourth *drag*) turned)
-          (turn-from s start axis (turn-shown turned)))))))
+          (turn-from start axis (turn-shown turned)))))))
 
 (defun snapping? ()
   (or (eq :press (glfw:get-key :left-shift)) (eq :press (glfw:get-key :right-shift))))
@@ -460,11 +561,9 @@ middle stays put, and if it was standing on the paper it still is."
   (if (snapping?) (* 15 (round turned 15)) (round turned)))
 
 (defun resize-shape (x y)
-  (let ((s (table-shape)))
-    (when (typep s 'specimen)
-      (destructuring-bind (start center distance) (rest *drag*)
-        (drag-changes-scene)
-        (resize-from s start (/ (p-dist (p! x y 0) center) distance))))))
+  (destructuring-bind (start center distance) (rest *drag*)
+    (drag-changes-scene)
+    (resize-from start (/ (p-dist (p! x y 0) center) distance))))
 
 (defun table-press (x y navigating?)
   (let ((action (hit-at x y)))
@@ -478,25 +577,54 @@ middle stays put, and if it was standing on the paper it still is."
       (:corner (let ((center (destructuring-bind (left top right bottom) *frame*
                                (p! (/ (+ left right) 2) (/ (+ top bottom) 2) 0))))
                  (setf *before-drag* (table-snapshot)
-                       *drag* (list :resize (copy-list (settings (table-shape))) center
+                       *drag* (list :resize (take-pose (table-shapes)) center
                                     (max 5.0 (p-dist center (p! x y 0)))))))
       (:panel nil)
       (t (let ((arrow (and (not navigating?) (arrow-at x y)))
                (ring (ring-at x y)))    ;also with SHIFT, which snaps
            (cond (ring
                   (setf *before-drag* (table-snapshot)
-                        *drag* (list :turn ring (turn-angles (table-shape)) 0.0)))
+                        *drag* (list :turn ring (take-pose (table-shapes)) 0.0)))
                  (arrow
                   (setf *before-drag* (table-snapshot)
                         *drag* (list :arrow arrow)))
-                 (navigating? (setf *drag* (list :paper t)))
-                 (t (setf *pending-pick* (list x y)
+                 ((and navigating? (not (eq navigating? :shift)))
+                  (setf *drag* (list :paper t)))
+                 (t (setf *pending-pick* (list x y (eq navigating? :shift))
                           *drag* (list :picking)))))))))
 
+(defvar *last-click* nil)      ;(shape . time), to notice double clicks
+
+(defun double-click? (shape)
+  (let ((now (get-internal-real-time)))
+    (prog1 (and *last-click* (eq shape (car *last-click*))
+                (< (- now (cdr *last-click*)) (* 0.4 internal-time-units-per-second)))
+      (setf *last-click* (cons shape now)))))
+
+(defun shape-clicked (shape adding?)
+  "The mouse was pressed on SHAPE, or on the empty paper if it is NIL."
+  (let ((holding? (eq (first *drag*) :picking)) ;false if already let go
+        (members (when shape (members-of shape))))
+    (cond ((and adding? shape)          ;SHIFT: add to the selection, or take away
+           (select-these (if (is-selected? shape)
+                             (set-difference (table-shapes) members)
+                             (union (table-shapes) members)))
+           (setf *drag* nil))
+          (adding? (when holding? (setf *drag* (list :paper t))))
+          ((null shape)
+           (if holding? (setf *drag* (list :paper nil)) (select-these '())))
+          (t (let ((clicked (if (double-click? shape) (list shape) members)))
+               ;; Pressing may start a drag of everything selected. Only a click
+               ;; without movement picks just this shape, or this part of a group.
+               (cond ((not holding?) (select-these clicked))
+                     (t (unless (is-selected? shape) (select-these members))
+                        (setf *before-drag* (table-snapshot)
+                              *drag* (list :body nil clicked)))))))))
+
 (defun move-shape (dx dy axis)
-  "Move the selected shape by a mouse movement: along one arrow, or along the paper."
-  (let ((s (table-shape)))
-    (when (and s *arrows*)
+  "Move the selected shapes by a mouse movement: along one arrow, or along the paper."
+  (let ((shapes (table-shapes)))
+    (when (and shapes *arrows*)
       (destructuring-bind (length center tip-x tip-y tip-z) *arrows*
         (flet ((on-screen (tip) ;pixels per world unit
                  (values (/ (- (p:x tip) (p:x center)) length)
@@ -505,7 +633,8 @@ middle stays put, and if it was standing on the paper it still is."
                  (let* ((by (p! x y z)) (size (p:length by)))
                    (when (> size 0)
                      (drag-changes-scene)
-                     (translate-by s (if (> size 1.5) (p:scale by (/ 1.5 size)) by))))))
+                     (dolist (s shapes)
+                       (translate-by s (if (> size 1.5) (p:scale by (/ 1.5 size)) by)))))))
           (if axis
               (multiple-value-bind (a b) (on-screen (elt (list tip-x tip-y tip-z) axis))
                 (let ((amount (/ (+ (* dx a) (* dy b)) (max 1.0 (+ (* a a) (* b b))))))
@@ -524,7 +653,8 @@ middle stays put, and if it was standing on the paper it still is."
                (destructuring-bind (key left width) (rest *drag*)
                  (move-slider key left width x))))
     (:arrow (move-shape dx dy (second *drag*)))
-    (:body (move-shape dx dy nil))
+    (:body (setf (second *drag*) t)
+     (move-shape dx dy nil))
     (:turn (turn-shape x y dx dy))
     (:resize (resize-shape x y))
     (:paper (setf (second *drag*) t)
@@ -535,9 +665,12 @@ middle stays put, and if it was standing on the paper it still is."
     (:new (if (hit-at x y)              ;clicked, or dropped back on the tray
               (place-specimen (make-specimen (second *drag*) '()))
               (setf *pending-drop* (list (second *drag*) x y))))
+    (:body (when (and (third *drag*) (not (second *drag*)))
+             (select-these (third *drag*))))
     (:paper (unless (second *drag*) (select-only nil))))
   (setf *drag* nil
-        *before-drag* nil))
+        *before-drag* nil
+        *drag-center* nil))
 
 (defun table-zoom (amount)
   (setf *cam-fwd-dist* (clamp (* *cam-fwd-dist* (expt 0.9 amount)) -80.0 -1.5)))
@@ -554,6 +687,8 @@ middle stays put, and if it was standing on the paper it still is."
                  ((and control? (or (eq key :y) (and (eq key :z) (member :shift mod-keys)))) (redo))
                  ((and control? (eq key :z)) (undo))
                  ((and control? (eq key :d)) (copy-selected))
+                 ((and control? (eq key :g)) (if (member :shift mod-keys) (ungroup-selected) (group-selected)))
+                 ((and control? (eq key :a)) (select-these (all-shapes)))
                  ((member key '(:delete :backspace)) (delete-selected))
                  ((eq key :escape) (select-only nil))
                  ((eq key :space) (call-next-method)))))
@@ -604,6 +739,12 @@ middle stays put, and if it was standing on the paper it still is."
                          append (loop for z in (list (p:z lo) (p:z hi))
                                       collect (p! x y z))))))
 
+(defun screen-frame (s)
+  (multiple-value-bind (lo hi) (get-bounds-world s)
+    (let ((points (mapcar #'window-point (outline-points s lo hi))))
+      (list (reduce #'min points :key #'p:x) (reduce #'min points :key #'p:y)
+            (reduce #'max points :key #'p:x) (reduce #'max points :key #'p:y)))))
+
 (defun table-update-3d ()
   "Called on every frame while the 3D camera is active."
   (when *file-answer* (funcall (shiftf *file-answer* nil)))
@@ -611,23 +752,18 @@ middle stays put, and if it was standing on the paper it still is."
     (destructuring-bind (kind x y) (shiftf *pending-drop* nil)
       (place-specimen (make-specimen kind '()) (or (paper-under x y) (free-spot)))))
   (when *pending-pick*
-    (let ((shape (apply #'shape-under (shiftf *pending-pick* nil))))
-      (cond (shape (select-only shape)
-                   (when (eq (first *drag*) :picking)
-                     (setf *before-drag* (table-snapshot)
-                           *drag* (list :body))))
-            ((eq (first *drag*) :picking) (setf *drag* (list :paper nil)))
-            (t (select-only nil)))))
-  (let ((s (table-shape)))
-    (if (null s)
-        (setf *frame* nil *arrows* nil *rings* nil)
-        (multiple-value-bind (lo hi) (get-bounds-world s)
-          (let* ((corners (mapcar #'window-point (outline-points s lo hi)))
-                 (center (shape-center s))
+    (destructuring-bind (x y adding?) (shiftf *pending-pick* nil)
+      (shape-clicked (shape-under x y) adding?)))
+  (let ((shapes (table-shapes)))
+    (if (null shapes)
+        (setf *frame* nil *arrows* nil *rings* nil *part-frames* '())
+        (progn
+          (setf *part-frames* (mapcar #'screen-frame shapes))
+          (let* ((center (or *drag-center* (selection-center shapes)))
                  (eye (gl-get-camera-position))
                  (length (* 0.12 (p-dist center eye))))
             (setf *rings*
-                  (when (and (eq *mode* :turn) (typep (transform s) 'euler-transform))
+                  (when (and (eq *mode* :turn) (every (lambda (s) (typep (transform s) 'euler-transform)) shapes))
                     (loop for (side up) in (list (list +y-axis+ +z-axis+) (list +z-axis+ +x-axis+)
                                                  (list +x-axis+ +y-axis+))
                           collect (loop for i to 48
@@ -637,8 +773,8 @@ middle stays put, and if it was standing on the paper it still is."
                                                           (p:scale up (* 1.15 length (sin a)))))
                                         collect (cons (window-point p)
                                                       (<= (p-dist p eye) (p-dist center eye)))))))
-            (setf *frame* (list (reduce #'min corners :key #'p:x) (reduce #'min corners :key #'p:y)
-                                (reduce #'max corners :key #'p:x) (reduce #'max corners :key #'p:y))
+            (setf *frame* (list (reduce #'min *part-frames* :key #'first) (reduce #'min *part-frames* :key #'second)
+                                (reduce #'max *part-frames* :key #'third) (reduce #'max *part-frames* :key #'fourth))
                   *arrows* (list* length (window-point center)
                                   (loop for axis in (list +x-axis+ +y-axis+ +z-axis+)
                                         collect (window-point (p:+ center (p:scale axis length))))))
@@ -828,19 +964,7 @@ middle stays put, and if it was standing on the paper it still is."
           (draw-slider s setting left row inner)
           (incf row 40))
         (when specimen?
-          (loop for hue in *swatches*
-                for cx from (+ left 11) by (/ (- inner 22) (1- (length *swatches*)))
-                do (let ((hue hue))
-                     (when (= hue (hue s)) ;ring around the chosen one
-                       (draw-area (circle-points cx (+ row 15) 13) (theme-color :ink))
-                       (draw-area (circle-points cx (+ row 15) 11.5) (theme-color :paper)))
-                     (draw-area (circle-points cx (+ row 15) 9.5) (hex-color hue) (theme-color :ink))
-                     (hot (- cx 13) (+ row 2) 26 26
-                          :button (lambda ()
-                                    (unless (= hue (hue s))
-                                      (remember)
-                                      (setf (hue s) hue)
-                                      (rebuild s))))))
+          (draw-swatches (list s) left row inner)
           (incf row 34))
         (when code
           (draw-area (card-points left (+ row 2) inner (+ 8 (* 18 (length code))) 6) (theme-color :bar 0.7))
@@ -852,12 +976,49 @@ middle stays put, and if it was standing on the paper it still is."
           (when specimen? (draw-button left (+ row 4) bw "Copy" #'copy-selected))
           (draw-button (+ left bw 10) (+ row 4) bw "Delete" #'delete-selected))))))
 
+(defun draw-swatches (shapes left row inner)
+  (loop for hue in *swatches*
+        for cx from (+ left 11) by (/ (- inner 22) (1- (length *swatches*)))
+        do (let ((hue hue))
+             (when (every (lambda (s) (= hue (hue s))) shapes) ;ring around the chosen one
+               (draw-area (circle-points cx (+ row 15) 13) (theme-color :ink))
+               (draw-area (circle-points cx (+ row 15) 11.5) (theme-color :paper)))
+             (draw-area (circle-points cx (+ row 15) 9.5) (hex-color hue) (theme-color :ink))
+             (hot (- cx 13) (+ row 2) 26 26
+                  :button (lambda ()
+                            (unless (every (lambda (s) (= hue (hue s))) shapes)
+                              (remember)
+                              (dolist (s shapes)
+                                (setf (hue s) hue)
+                                (rebuild s))))))))
+
+(defun draw-several-panel (shapes lowest)
+  "The panel for a group, or for several shapes picked with SHIFT."
+  (let* ((w 252) (inner (- w 32)) (h 148) (group? (selected-group?))
+         (specimens? (every (lambda (s) (typep s 'specimen)) shapes)))
+    (destructuring-bind (x y) (panel-corner w h lowest)
+      (let ((left (+ x 16)) (bw (/ (- inner 10) 2)))
+        (hot x y w h :panel)
+        (draw-area (card-points x y w h 12) (theme-color :paper 0.96) (theme-color :ink))
+        (draw-label left (+ y 25) (format nil "~:[~d shapes~;Group of ~d~]" group? (length shapes)))
+        (if group?
+            (draw-button left (+ y 38) inner "Ungroup" #'ungroup-selected)
+            (draw-button left (+ y 38) inner "Group" #'group-selected (can-group?)))
+        (when specimens? (draw-swatches shapes left (+ y 72) inner))
+        (draw-button left (+ y 108) bw "Copy" #'copy-selected specimens?)
+        (draw-button (+ left bw 10) (+ y 108) bw "Delete" #'delete-selected)))))
+
+(defun tray-hint ()
+  (cond ((selected-group?) "Double-click a part to change only that part")
+        ((and (table-shapes) (rest (all-shapes))) "SHIFT+click to pick several shapes")
+        (t "Drag a shape onto the paper")))
+
 (defun draw-tray (tray-y)
   (let* ((cell 104) (w (+ 32 (* cell (length *kinds*)))) (h 98)
          (x (/ (- (first *window-size*) w) 2)))
     (hot x tray-y w h :panel)
     (draw-area (card-points x tray-y w h 14) (theme-color :bar 0.96) (theme-color :ink))
-    (draw-label (+ x (/ w 2)) (+ tray-y 20) "Drag a shape onto the paper" :align :center :color :title)
+    (draw-label (+ x (/ w 2)) (+ tray-y 20) (tray-hint) :align :center :color :title)
     (loop for (kind label) in *kinds*
           for cx from (+ x 16 (/ cell 2)) by cell
           do (when (mouse-over? (- cx 46) (+ tray-y 26) 92 68)
@@ -890,13 +1051,17 @@ middle stays put, and if it was standing on the paper it still is."
 (defun draw-table ()
   (setf *new-hits* '())
   (destructuring-bind (w h) *window-size*
-    (let ((tray-y (- h 112)) (s (table-shape)))
-      (when (and s *frame*)
+    (let ((tray-y (- h 112)) (shapes (table-shapes)))
+      (when (and shapes *frame*)
+        (when (and (rest shapes) (not (selected-group?))) ;show which ones are picked
+          (loop for (left top right bottom) in *part-frames*
+                do (draw-outline (card-points (- left 2) (- top 2) (+ 4 (- right left)) (+ 4 (- bottom top)) 4)
+                                 (theme-color :selection 0.5) 1)))
         (destructuring-bind (left top right bottom) *frame*
           (draw-outline (card-points (- left 6) (- top 6) (+ 12 (- right left)) (+ 12 (- bottom top)) 6)
                         (theme-color :selection) 2))
         (if (eq *mode* :turn) (draw-rings) (draw-arrows))
-        (when (typep s 'specimen) (draw-corners))
+        (when (every (lambda (s) (typep s 'specimen)) shapes) (draw-corners))
         (unless (or *ask* *drag*) (draw-mode-switch (- tray-y 10))))
       (draw-label 20 34 (if *scene-file*
                             (format nil "MOTHFORM - ~a" (pathname-name *scene-file*))
@@ -906,7 +1071,10 @@ middle stays put, and if it was standing on the paper it still is."
       (draw-button (- w 180) 14 76 "Undo" #'undo *undo*)
       (draw-button (- w 96) 14 76 "Redo" #'redo *redo*)
       (draw-tray tray-y)
-      (when (and s *frame* (not *ask*)) (draw-panel s (- tray-y 10)))
+      (when (and shapes *frame* (not *ask*))
+        (if (rest shapes)
+            (draw-several-panel shapes (- tray-y 10))
+            (draw-panel (first shapes) (- tray-y 10))))
       (draw-drag-hint)
       (draw-note)
       (when *ask* (draw-question))

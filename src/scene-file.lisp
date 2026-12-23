@@ -37,7 +37,7 @@
   "The specimen described by FORM, or an error that explains what is wrong with it."
   (let ((kind (and (consp form) (symbolp (first form))
                    (find (symbol-name (first form)) (mapcar #'first *kinds*) :test #'string=)))
-        (settings '()) (at '(0 0 0)) (turn 0) (color (first *swatches*)))
+        (settings '()) (at '(0 0 0)) (turn 0) (group nil) (color (first *swatches*)))
     (flet ((three-numbers (value key)
              (unless (and (consp value) (ignore-errors (= 3 (list-length value))))
                (error "~(~s~) needs three numbers" key))
@@ -49,6 +49,9 @@
             for setting = (find key (kind-settings kind) :key #'first)
             do (cond ((eq key :at)
                       (setf at (three-numbers value :at)))
+                     ((eq key :group)
+                      (unless (typep value '(integer 1 1000000)) (error "strange group ~s" value))
+                      (setf group value))
                      ((eq key :turn)      ;one number, or three
                       (setf turn (if (listp value) (three-numbers value :turn) (read-number value :turn))))
                      ((eq key :color)
@@ -63,8 +66,10 @@
                                   ((plusp (third setting)) (max value 0.01))
                                   (t value))))
                      (t (error "a ~(~a~) has no setting ~(~s~)" kind key))))
-      (translate-to (rotate-to (make-specimen kind settings color) (turn-point turn))
-                    (apply #'p! at)))))
+      (let ((s (make-specimen kind settings color)))
+        (setf (group s) group)
+        (rotate-to s (turn-point turn))
+        (translate-to s (apply #'p! at))))))
 
 (defun read-scene-file (path)
   "All the specimens in a scene file."
