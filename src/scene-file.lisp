@@ -69,7 +69,8 @@
                                   ;; sizes of zero or less cannot be drawn
                                   ((plusp (third setting)) (max value 0.01))
                                   (t value))))
-                     (t (error "a ~(~a~) has no setting ~(~s~)" kind key))))
+                     (t (error "a ~(~a~) has no setting ~(~s~). It knows ~(~{~s~^ ~}~)" kind key
+                               (append (mapcar #'first (kind-settings kind)) '(:at :turn :color))))))
       (let ((s (make-specimen kind settings color)))
         (setf (group s) group)
         (rotate-to s (turn-point turn))

@@ -3,7 +3,8 @@
 ;;;;   sbcl --load media/film.lisp
 ;;;;
 ;;;; Makes  pictures/*.png  for the manual and the README, and for the video
-;;;; clips/*.mp4  with  clips/*.txt  (where the mouse was: x y pressed, one line per frame).
+;;;; clips/*.mp4  with  clips/*.txt  (one line per frame: mouse x, mouse y, pressed, letters typed).
+;;;; The clips have 60 frames per second and twice the size of the window.
 ;;;; Keep your own mouse out of it: the window takes no real input while filming.
 
 #-quicklisp (load (merge-pathnames "quicklisp/setup.lisp" (user-homedir-pathname)))
@@ -32,11 +33,51 @@
     (setf (gethash text *buttons*) (list (+ x (/ w 2)) (+ y 15)))
     (apply f x y w text more)))
 
+;; While filming, the window on the screen keeps showing one still picture. Everything is
+;; drawn out of sight, because the window would flicker badly otherwise.
+(defvar *still?* nil)
+(sb-int:encapsulate 'glfw:swap-buffers 'film
+  (lambda (f &rest args) (unless *still?* (apply f args))))
+
+;; For the clips everything is drawn on a hidden canvas, larger than the window.
+(defvar *large?* nil)
+(defvar *canvases* nil)         ;(the one drawn on, with smooth edges; the one read from)
+(defun canvas-size () (mapcar (lambda (n) (* 2 n)) *window-size*))
+
+(sb-int:encapsulate 'glfw:get-framebuffer-size 'film
+  (lambda (f &rest args) (if *large?* (canvas-size) (apply f args))))
+
+(defun make-canvas (samples)
+  (let ((canvas (gl:gen-framebuffer)))
+    (gl:bind-framebuffer :framebuffer canvas)
+    (loop for (format place) in '((:rgba8 :color-attachment0) (:depth24-stencil8 :depth-stencil-attachment))
+          for buffer = (gl:gen-renderbuffer)
+          do (gl:bind-renderbuffer :renderbuffer buffer)
+             (destructuring-bind (w h) (canvas-size)
+               (%gl:renderbuffer-storage-multisample :renderbuffer samples format w h))
+             (gl:framebuffer-renderbuffer :framebuffer place :renderbuffer buffer))
+    canvas))
+
+(defun choose-canvas ()
+  (when *large?*
+    (unless *canvases* (setf *canvases* (list (make-canvas 8) (make-canvas 0))))
+    (gl:bind-framebuffer :framebuffer (first *canvases*))))
+
+(defun canvas-to-read ()
+  (when *canvases*                      ;not yet there in the frame that asks for it
+    (destructuring-bind (w h) (canvas-size)
+      (gl:bind-framebuffer :read-framebuffer (first *canvases*))
+      (gl:bind-framebuffer :draw-framebuffer (second *canvases*))
+      (%gl:blit-framebuffer 0 0 w h 0 0 w h #x4000 :nearest) ;the colors
+      (gl:bind-framebuffer :framebuffer (second *canvases*)))))
+
 (sb-int:encapsulate 'draw-scene-view 'film
   (lambda (f &rest args)
     (unless *deaf?* (ignore-real-input))
+    (choose-canvas)
     (multiple-value-prog1 (apply f args)
       (when *shutter*
+        (canvas-to-read)
         (destructuring-bind (w h) (glfw:get-framebuffer-size)
           (cffi:with-foreign-object (pixels :unsigned-char (* w h 3))
             (gl:pixel-store :pack-alignment 1)
@@ -60,7 +101,7 @@
 
 (defun start-ffmpeg (w h &rest output)
   (sb-ext:run-program "ffmpeg" (append (list "-loglevel" "error" "-y" "-f" "rawvideo" "-pix_fmt" "rgb24"
-                                             "-s" (format nil "~dx~d" w h) "-r" "30" "-i" "-")
+                                             "-s" (format nil "~dx~d" w h) "-r" "60" "-i" "-")
                                        output)
                       :search t :input :stream :error *error-output* :wait nil))
 
@@ -91,15 +132,16 @@
       (wait-frame)
       (wait-frame (lambda (pixels size w h)
                     (unless *clip*
-                      (setf *clip* (start-ffmpeg w h "-vf" "vflip" "-c:v" "libx264" "-crf" "14" "-preset" "veryfast"
+                      (setf *clip* (start-ffmpeg w h "-vf" "vflip" "-c:v" "libx264" "-crf" "10" "-preset" "veryfast"
                                                  "-pix_fmt" "yuv420p"
                                                  (namestring (make-pathname :type "mp4" :defaults *mouse-file*)))))
                     (send pixels size *clip*)
-                    (format *mouse-file* "~,4f ~,4f ~d~%"
+                    (format *mouse-file* "~,5f ~,5f ~d ~d~%"
                             (/ *current-mouse-pos-x* (first *window-size*))
-                            (/ *current-mouse-pos-y* (second *window-size*)) (if *pressed?* 1 0))))))
+                            (/ *current-mouse-pos-y* (second *window-size*)) (if *pressed?* 1 0) (length *typed*))))))
 
-(defun pause (frames) (dotimes (i frames) (frame)))
+;; times are counted in steps of 1/30 second, and each step is two frames
+(defun pause (steps) (dotimes (i (* 2 steps)) (frame)))
 
 (defmacro clip (name &body body)
   `(with-open-file (mouse-file (merge-pathnames ,(format nil "clips/~a.txt" name) *media*)
@@ -113,11 +155,11 @@
 
 ;;;; the hand ------------------------------------------------------------------
 
-(defun glide (to frames)
+(defun glide (to steps)
   "Move the mouse to a point, starting and stopping gently."
-  (let ((x0 *current-mouse-pos-x*) (y0 *current-mouse-pos-y*))
+  (let ((x0 *current-mouse-pos-x*) (y0 *current-mouse-pos-y*) (frames (* 2 steps)))
     (loop for i from 1 to frames
-          for a = (/ i frames) for b = (* a a (- 3 (* 2 a)))
+          for a = (/ i frames) for b = (* a a a (+ 10 (* a (- (* 6 a) 15))))
           for x = (lerp b x0 (first to)) for y = (lerp b y0 (second to))
           do (let ((dx (- x *current-mouse-pos-x*)) (dy (- y *current-mouse-pos-y*)))
                (setf *current-mouse-pos-x* x *current-mouse-pos-y* y)
@@ -237,15 +279,23 @@
     (drag (slider-now :height) (slider :height 0.6) 30) (pause 4)
     (click (swatch 2)) (pause 24))
   (fresh-page)
-  ;; what is typed here is also written in story.py
+  (on-table #'start-typing)
   (clip "live"
-    (pause 62)
-    (on-table (lambda () (cone :height 3 :color #xc8452c) (select-only nil)))
-    (pause 86)
-    (on-table (lambda ()
-                (dotimes (i 8) (ball :size 0.6 :at (list (- i 3.5) 0 2)))
-                (select-only nil)))
-    (pause 60)))
+    (flet ((write-line-slowly (text steps)
+             (loop with n = (length text) with frames = (* 2 steps)
+                   for f from 1 to frames
+                   for from = 0 then to
+                   for to = (round (* n f) frames)
+                   do (on-table (lambda () (insert-typed (subseq text from to))))
+                      (frame))
+             (pause 6)
+             (on-table #'run-typed)))
+      (pause 14)
+      (write-line-slowly "(cone :height 2.4 :color #xc8452c)" 46)
+      (pause 26)
+      (write-line-slowly "(dotimes (i 6) (ball :size 0.6 :at (list (- i 2.5) 0 2)))" 66)
+      (pause 110)))
+  (on-table #'stop-typing))
 
 (defun film-engine ()
   "Things kons-9 can do that have no buttons in MOTHFORM yet."
@@ -253,33 +303,33 @@
         *random-state* (sb-ext:seed-random-state 9))
   (fresh-page)
   (clip "formula"
-    (dotimes (i 150)
+    (dotimes (i 300)
       (on-table
        (lambda ()
          (let ((surface (make-heightfield
-                         56 56 (p! -3.4 0 -3.4) (p! 3.4 0 3.4)
+                         72 72 (p! -3.4 0 -3.4) (p! 3.4 0 3.4)
                          :height-fn (lambda (x z)
                                       (let ((r (sqrt (+ (* x x) (* z z)))))
-                                        (+ 0.9 (/ (* 1.5 (cos (- (* 2.6 r) (* i 0.09)))) (+ 1 (* 0.6 r)))))))))
+                                        (+ 0.9 (/ (* 1.5 (cos (- (* 2.6 r) (* i 0.045)))) (+ 1 (* 0.6 r)))))))))
            (set-point-colors-by-xyz
             surface (lambda (p) (c-lerp (clamp (/ (p:y p) 2.0) 0.0 1.0) (hex-color #x5f8296) (hex-color #xe8b7c4))))
            (set-children (shape-root (table-scene)) (list surface)))))
       (frame)))
   (on-table (lambda () (clear-scene (table-scene))))
   (fresh-page)
-  (setf *cam-up-dist* -1.7 *cam-fwd-dist* -12.5)
+  (setf *cam-up-dist* -1.7 *cam-fwd-dist* -12.5 *display-wireframe?* nil)
   (on-table
    (lambda ()
      (let* ((branches (make-particle-system-from-point
-                       (p! 0 0 0) 7 (p! -.10 .16 -.10) (p! .10 .22 .10)
-                       :particle-class 'particle :particle-initargs `(:life-span 9 :update-angle ,(range-float 10.0 7.0))))
+                       (p! 0 0 0) 7 (p! -.025 .04 -.025) (p! .025 .055 .025)
+                       :particle-class 'particle :particle-initargs `(:life-span 36 :update-angle ,(range-float 5.0 3.5))))
             (tubes (make-sweep-mesh-group (make-circle 0.16 8) branches :taper 0.3 :twist 0.0)))
        (add-shape (table-scene) tubes)
        (add-motion (table-scene) branches))))
   (clip "growth"
-    (dotimes (i 150)
-      (when (and (zerop (mod i 6)) (< i 132)) (on-table (lambda () (update-scene (table-scene)))))
-      (incf *cam-y-rot* 0.4)
+    (dotimes (i 300)
+      (when (and (zerop (mod i 3)) (< i 264)) (on-table (lambda () (update-scene (table-scene)))))
+      (incf *cam-y-rot* 0.2)
       (frame)))
   (on-table (lambda () (clear-scene (table-scene))))
   (fresh-page)
@@ -293,15 +343,14 @@
                 (set-point-colors-by-xyz shape (lambda (p) (declare (ignore p)) color)))
               (add-shape (table-scene) shape)
               (let ((spring (make-flex-animator shape)))
-                (setf (force-fields spring) (list (make-instance 'constant-force-field :force-vector (p! 0 -.012 0))))
-                (set-flex-spring-attr spring 'stiffness 0.12)
+                (setf (force-fields spring) (list (make-instance 'constant-force-field :force-vector (p! 0 -.00075 0))))
+                (set-flex-spring-attr spring 'stiffness 0.0075)
+                (set-flex-vertex-attr spring 'damping 0.987)
                 (add-motion (table-scene) spring)))))
   (clip "soft"
-    (dotimes (i 150)
-      (when (evenp i) (on-table (lambda () (update-scene (table-scene))))) ;half as fast
-      (frame)))
+    (dotimes (i 300) (on-table (lambda () (update-scene (table-scene)))) (frame)))
   (on-table (lambda () (clear-scene (table-scene))))
-  (setf *bare?* nil *do-backface-cull?* t *display-points?* t))
+  (setf *bare?* nil *do-backface-cull?* t *display-points?* t *display-wireframe?* t))
 
 (defun take-pictures ()
   (fresh-page) (picture "first-page")
@@ -324,7 +373,9 @@
    (handler-case
        (progn (loop until *scene-view* do (sleep 0.1))
               (sleep 0.8)
+              (setf *still?* t)
               (take-pictures)
+              (on-table (lambda () (setf *large?* t))) (wait-frame) (wait-frame)
               (film-clips)
               (film-engine)
               (format t "~&Filmed.~%") (finish-output)

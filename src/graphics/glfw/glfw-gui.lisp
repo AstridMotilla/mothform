@@ -536,8 +536,9 @@
 (glfw:def-char-callback char-callback (window char)
   ;; (format t "char-callback: w: ~a, k: ~a~%" window char)
   ;; (finish-output)
-  (when (and *scene-view* *ui-keyboard-focus*)
-    (do-char-input *ui-keyboard-focus* char)))
+  (cond ((and *table-on?* *typing?* (null *ask*)) (insert-typed (string char)))
+        ((and *scene-view* *ui-keyboard-focus*)
+         (do-char-input *ui-keyboard-focus* char))))
 
 (glfw:def-mouse-button-callback mouse-callback (window button action mod-keys)
   ;; (format t "mouse-btn-callback: w: ~a, b: ~a, a: ~a, mk: ~a ~%"

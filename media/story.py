@@ -5,7 +5,8 @@ Each scene:  name, number of bars, heading, text
 """
 
 BEAT = 0.6
-FPS = 30
+FPS = 60
+CLIP_WAITS = 0.4            # seconds before a clip starts to move in its scene
 
 SCENES = [
     ("intro", 3, "MOTHFORM", "A small 3D program that is easy from the first day."),
@@ -18,7 +19,7 @@ SCENES = [
     # what makes it special
     ("special", 2, "What makes it special?", ""),
     ("code", 3, "Every shape is also code", "Move a slider, and its line of Lisp changes with it."),
-    ("live", 4, "Build by writing, too", "Type a line, and it appears. The program never has to stop."),
+    ("live", 4, "Build by writing, too", "Press Enter, type a line, and it appears. Undo works too."),
     ("yours", 3, "Nothing is hidden", "A scene is a short text you can read and edit. The program is free and open source."),
     # what could make it special
     ("next", 2, "What could it become?", ""),
@@ -27,9 +28,6 @@ SCENES = [
     ("end", 3, "MOTHFORM", "Come and make something small."),
 ]
 
-# typed in the scene "live"; film.lisp runs the same lines at the same frames
-TYPED = [(12, 58, "(cone :height 3 :color #xc8452c)"),
-         (82, 144, "(dotimes (i 8) (ball :size 0.6 :at (list (- i 3.5) 0 2)))")]
 FUTURE = [("formula", "Surfaces from formulas"), ("growth", "Plants that grow"), ("soft", "Soft things that move")]
 QUESTIONS = ["What did you try to make?", "Where did you get stuck?", "What do you wish it could do?"]
 CREDITS = "by Astrid Motilla  -  based on kons-9 by Kaveh Kardan"

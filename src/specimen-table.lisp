@@ -299,6 +299,7 @@ middle stays put, and if it was standing on the paper it still is."
 (defvar *scene-file* nil)
 (defvar *note* nil)
 (defvar *ask* nil)
+(defvar *typing?* nil)         ;the typing box is open, see typing-box.lisp
 (defvar *file-answer* nil)
 (defvar *redo* '())
 
@@ -456,15 +457,8 @@ middle stays put, and if it was standing on the paper it still is."
   (if (listp turn) (apply #'p! turn) (p! 0 turn 0)))
 
 (defun place-from-prompt (kind settings)
-  (let ((known (list* :at :turn :color :group (mapcar #'first (kind-settings kind)))))
-    (loop for key in settings by #'cddr
-          unless (member key known)
-            do (error "~(~a~) has no setting ~(~s~). It knows: ~(~{~s~^ ~}~)" kind key known)))
-  (let ((at (getf settings :at))
-        (s (make-specimen kind settings (getf settings :color (first *swatches*)))))
-    (setf (group s) (getf settings :group))
-    (place-specimen (rotate-to s (turn-point (getf settings :turn 0)))
-                    (if at (apply #'p! at) (free-spot)))))
+  (let ((s (form-specimen (cons kind settings))))
+    (place-specimen s (if (getf settings :at) (offset (translate (transform s))) (free-spot)))))
 
 (defun ball (&rest settings) "Example: (ball :size 2 :at '(0 0 0))" (place-from-prompt :ball settings))
 (defun box (&rest settings) "Example: (box :height 3 :twist 90)" (place-from-prompt :box settings))
@@ -696,6 +690,8 @@ middle stays put, and if it was standing on the paper it still is."
   (cond (*table-on?*
          (let ((control? (or (member :control mod-keys) (member :super mod-keys))))
            (cond (*ask* (when (eq key :escape) (setf *ask* nil)))
+                 ((and *typing?* control? (eq key :v)) (paste-typed))
+                 ((and *typing?* (not control?)) (typing-key key))
                  ((and control? (eq key :s)) (if (member :shift mod-keys) (save-as) (save-scene)))
                  ((and control? (eq key :o)) (open-scene))
                  ((and control? (eq key :e)) (export-scene))
@@ -708,6 +704,7 @@ middle stays put, and if it was standing on the paper it still is."
                  ((member key '(:delete :backspace)) (delete-selected))
                  ((eq key :escape) (if *choosing-page?* (setf *choosing-page?* nil) (select-only nil)))
                  ((and control? (eq key :n)) (new-page))
+                 ((member key '(:enter :kp-enter)) (start-typing))
                  ((eq key :left) (pan-view 40 0))
                  ((eq key :right) (pan-view -40 0))
                  ((eq key :up) (pan-view 0 40))
@@ -1073,7 +1070,8 @@ middle stays put, and if it was standing on the paper it still is."
       (loop for line in '("Drag paper: look around" "Right-drag, arrows: move" "Scroll: zoom")
             for y from (- h 98) by 19
             do (draw-label 20 y line :color :title))
-      (draw-button 20 (- h 44) 120 "Center view" #'init-view-camera))))
+      (draw-button 20 (- h 44) 120 "Center view" #'init-view-camera)
+      (unless *typing?* (draw-button (- w 140) (- h 44) 120 "Type code" #'start-typing)))))
 
 (defun draw-note ()
   (when (and *note* (> (get-internal-real-time) (cdr *note*))) (setf *note* nil))
@@ -1099,7 +1097,8 @@ middle stays put, and if it was standing on the paper it still is."
 (defun draw-table ()
   (setf *new-hits* '())
   (destructuring-bind (w h) *window-size*
-    (let ((tray-y (- h 112)) (shapes (table-shapes)))
+    (let* ((tray-y (- h 112)) (shapes (table-shapes))
+           (floor (- tray-y (typing-room)))) ;where the space for everything else ends
       (when (and shapes *frame*)
         (when (and (rest shapes) (not (selected-group?))) ;show which ones are picked
           (loop for (left top right bottom) in *part-frames*
@@ -1110,7 +1109,7 @@ middle stays put, and if it was standing on the paper it still is."
                         (theme-color :selection) 2))
         (if (eq *mode* :turn) (draw-rings) (draw-arrows))
         (when (every (lambda (s) (typep s 'specimen)) shapes) (draw-corners))
-        (unless (or *ask* *drag* *choosing-page?*) (draw-mode-switch (- tray-y 10))))
+        (unless (or *ask* *drag* *choosing-page?*) (draw-mode-switch (- floor 10))))
       (draw-label 20 34 (if *scene-file*
                             (format nil "MOTHFORM - ~a" (pathname-name *scene-file*))
                             "MOTHFORM"))
@@ -1122,12 +1121,13 @@ middle stays put, and if it was standing on the paper it still is."
       (draw-button (- w 96) 14 76 "Redo" #'redo *redo*)
       (draw-tray tray-y)
       (draw-view-help)
+      (when *typing?* (draw-typing-box tray-y))
       (when (and shapes *frame* (not *ask*) (not (pages-shown?)))
         (if (rest shapes)
-            (draw-several-panel shapes (- tray-y 10))
-            (draw-panel (first shapes) (- tray-y 10))))
+            (draw-several-panel shapes (- floor 10))
+            (draw-panel (first shapes) (- floor 10))))
       (draw-drag-hint)
-      (when (pages-shown?) (draw-pages tray-y))
+      (when (pages-shown?) (draw-pages floor))
       (draw-note)
       (when *ask* (draw-question))
       (when (eq (first *drag*) :new)

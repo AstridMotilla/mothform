@@ -9,7 +9,7 @@ A small and easy 3D program. You put simple shapes on a sheet of paper, then mov
 - Four shapes, a few sliders, and undo for everything
 - Two examples to take apart: a wizard and a robot
 - Export a picture, a 3D file for Blender, or a file for 3D printing
-- Every shape is also a line of Lisp, if you are curious
+- Every shape is also a line of Lisp. Press Enter and type `(ball :size 2)` to make one
 
 **[Read the manual](MOTHFORM-manual.pdf)** (10 short pages)
 

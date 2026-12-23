@@ -142,7 +142,10 @@
 
 (defun max-width-height2 (font size)
   ;; this function is necessary because the glyph metrics do not agree with the bitmap metrics
-  (let ((glyphs (font:glyphs font))
+  ;; only the glyphs that get packed: drawing some of the others fails at certain sizes,
+  ;; which stopped the program on screens scaled to 200%
+  (let ((glyphs (loop for code from #x20 to #x7e
+                      collect (zpb-ttf:find-glyph (code-char code) font)))
 	(max-width 0)
 	(max-height 0))
     (loop for g in glyphs

@@ -118,6 +118,7 @@
    (:file "src/scene-file")
    (:file "src/export")
    (:file "src/examples")
+   (:file "src/typing-box")
    ))
 
 (asdf:defsystem #:kons-9/testsuite
