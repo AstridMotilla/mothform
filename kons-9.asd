@@ -117,6 +117,7 @@
    (:file "src/specimen-table")
    (:file "src/scene-file")
    (:file "src/export")
+   (:file "src/examples")
    ))
 
 (asdf:defsystem #:kons-9/testsuite

@@ -26,7 +26,11 @@
           (loop for s in (children-as-list (shape-root (table-scene)))
                 when (typep s 'specimen) collect (specimen-code s))))
 
-(defun unsaved-changes? () (string/= (scene-text) (or *saved-text* "")))
+(defun unsaved-changes? ()
+  (let ((text (scene-text)))
+    (and (string/= text (or *saved-text* ""))
+         ;; an empty page that was never saved is nothing to lose
+         (or *scene-file* (string/= text "")))))
 
 (defun read-number (value what)
   (if (and (realp value) (< (abs value) 10000))
@@ -180,13 +184,15 @@
       (save-as then)))
 
 (defun when-safe (then)
-  "Call THEN, but first offer to save if there are unsaved changes."
-  (if (unsaved-changes?)
-      (ask "Save your changes first?"
-           (list "Save" (lambda () (save-scene then)))
-           (list "Don't save" then)
-           (list "Cancel" (constantly nil)))
-      (funcall then)))
+  "Call THEN, but first make sure that no work is lost."
+  (cond ((not (unsaved-changes?)) (funcall then))
+        ;; A page that never got a name: do not bother with questions, just keep it.
+        ;; It is offered again as "Last time" on an empty page.
+        ((and (null *scene-file*) (keep-page)) (funcall then))
+        (t (ask "Save your changes first?"
+                (list "Save" (lambda () (save-scene then)))
+                (list "Don't save" then)
+                (list "Cancel" (constantly nil))))))
 
 (defun open-scene ()
   (when-safe (lambda () (choose-file nil #'open-scene-file))))

@@ -283,6 +283,7 @@ middle stays put, and if it was standing on the paper it still is."
 (defvar *new-hits* '())        ;the same, while a frame is being drawn
 (defvar *drag* nil)            ;what the mouse is dragging, a list like (:slider ...)
 (defvar *before-drag* nil)     ;scene as it was before the drag, for undo
+(defvar *choosing-page?* nil)  ;the New button was pressed, see examples.lisp
 (defvar *pending-pick* nil)    ;(x y) to look for a shape under, in the next frame
 (defvar *pending-drop* nil)    ;(kind x y) shape let go of over the paper
 (defvar *show-more?* nil)
@@ -590,7 +591,7 @@ middle stays put, and if it was standing on the paper it still is."
                   (setf *before-drag* (table-snapshot)
                         *drag* (list :arrow arrow)))
                  ((and navigating? (not (eq navigating? :shift)))
-                  (setf *drag* (list :paper t)))
+                  (setf *drag* (list :pan)))
                  (t (setf *pending-pick* (list x y (eq navigating? :shift))
                           *drag* (list :picking)))))))))
 
@@ -611,7 +612,7 @@ middle stays put, and if it was standing on the paper it still is."
                              (set-difference (table-shapes) members)
                              (union (table-shapes) members)))
            (setf *drag* nil))
-          (adding? (when holding? (setf *drag* (list :paper t))))
+          (adding? (when holding? (setf *drag* (list :pan))))
           ((null shape)
            (if holding? (setf *drag* (list :paper nil)) (select-these '())))
           (t (let ((clicked (if (double-click? shape) (list shape) members)))
@@ -658,6 +659,7 @@ middle stays put, and if it was standing on the paper it still is."
      (move-shape dx dy nil))
     (:turn (turn-shape x y dx dy))
     (:resize (resize-shape x y))
+    (:pan (pan-view dx dy))
     (:paper (setf (second *drag*) t)
      (do-3d-navigation x y dx dy))))
 
@@ -672,6 +674,18 @@ middle stays put, and if it was standing on the paper it still is."
   (setf *drag* nil
         *before-drag* nil
         *drag-center* nil))
+
+(defun pan-view (dx dy)
+  "Slide the view by this many window units, so the paper follows the mouse."
+  (let ((size (/ (* 2 (tan (radians 22.5)) (abs *cam-fwd-dist*)) (second *window-size*))))
+    (flet ((slide (value by) (coerce (clamp (+ value (* size by)) -100.0 100.0) 'single-float)))
+      (setf *cam-side-dist* (slide *cam-side-dist* dx)
+            *cam-up-dist* (slide *cam-up-dist* (- dy))))))
+
+(defun table-pan-button (pressed?)
+  "The right or middle mouse button moves the view, wherever the mouse is."
+  (cond ((not pressed?) (when (eq (first *drag*) :pan) (setf *drag* nil)))
+        ((not (or *drag* *ask*)) (setf *drag* (list :pan)))))
 
 (defun table-zoom (amount)
   (setf *cam-fwd-dist* (clamp (* *cam-fwd-dist* (expt 0.9 amount)) -80.0 -1.5)))
@@ -692,7 +706,12 @@ middle stays put, and if it was standing on the paper it still is."
                  ((and control? (eq key :g)) (if (member :shift mod-keys) (ungroup-selected) (group-selected)))
                  ((and control? (eq key :a)) (select-these (all-shapes)))
                  ((member key '(:delete :backspace)) (delete-selected))
-                 ((eq key :escape) (select-only nil))
+                 ((eq key :escape) (if *choosing-page?* (setf *choosing-page?* nil) (select-only nil)))
+                 ((and control? (eq key :n)) (new-page))
+                 ((eq key :left) (pan-view 40 0))
+                 ((eq key :right) (pan-view -40 0))
+                 ((eq key :up) (pan-view 0 40))
+                 ((eq key :down) (pan-view 0 -40))
                  ((eq key :space) (call-next-method)))))
         ((and (eq key :tab) (not *ui-keyboard-focus*)
               (menu self) (is-visible? (menu self))
@@ -943,15 +962,34 @@ middle stays put, and if it was standing on the paper it still is."
     (list (max 10 (first *panel-place*))
           (max 56 (min (second *panel-place*) (- lowest h))))))
 
+(defun wrap-line (line size)
+  "LINE cut at spaces into lines of at most SIZE letters; the later ones are indented."
+  (let ((cut (and (> (length line) size)
+                  (position #\Space line :from-end t :end (1+ size)))))
+    (if (and cut (find #\Space line :end cut :test #'char/=))
+        (cons (subseq line 0 cut)
+              (wrap-line (format nil "    ~a" (string-left-trim " " (subseq line cut))) size))
+        (list line))))
+
+(defun fit-code (lines width room)
+  "LINES of code made to fit in WIDTH, and in as many lines as there is ROOM for."
+  (let* ((size (floor width (ui-text-width "x")))
+         (wrapped (loop for line in lines append (wrap-line line size)))
+         (most (max 1 (floor room 18))))
+    (if (<= (length wrapped) most)
+        wrapped
+        (append (subseq wrapped 0 (1- most)) (list "  ...")))))
+
 (defun draw-panel (s lowest)
   (let* ((specimen? (typep s 'specimen))
          (sliders (when specimen?
                     (remove-if (lambda (setting) (and (setting-more? setting) (not *show-more?*)))
                                (kind-settings (kind s)))))
-         (code (when (and specimen? *show-more?*) (specimen-code-lines s)))
          (w 252) (inner (- w 32))
-         (h (+ 38 (* 40 (length sliders)) (if specimen? 34 0)
-               (if code (+ 12 (* 18 (length code))) 0) 42)))
+         (h (+ 38 (* 40 (length sliders)) (if specimen? 34 0) 42)) ;without the code
+         (code (when (and specimen? *show-more?*)
+                 (fit-code (specimen-code-lines s) (- inner 12) (- lowest 56 h 12))))
+         (h (if code (+ h 12 (* 18 (length code))) h)))
     (destructuring-bind (x y) (panel-corner w h lowest)
       (hot x y w h :panel)
       (draw-area (card-points x y w h 12) (theme-color :paper 0.96) (theme-color :ink))
@@ -1029,6 +1067,14 @@ middle stays put, and if it was standing on the paper it still is."
              (draw-label cx (+ tray-y 87) label :align :center)
              (hot (- cx 46) (+ tray-y 26) 92 68 :new kind))))
 
+(defun draw-view-help ()
+  (destructuring-bind (w h) *window-size*
+    (when (> (- w 448) 520)             ;enough room beside the tray
+      (loop for line in '("Drag paper: look around" "Right-drag, arrows: move" "Scroll: zoom")
+            for y from (- h 98) by 19
+            do (draw-label 20 y line :color :title))
+      (draw-button 20 (- h 44) 120 "Center view" #'init-view-camera))))
+
 (defun draw-note ()
   (when (and *note* (> (get-internal-real-time) (cdr *note*))) (setf *note* nil))
   (when *note*
@@ -1064,21 +1110,24 @@ middle stays put, and if it was standing on the paper it still is."
                         (theme-color :selection) 2))
         (if (eq *mode* :turn) (draw-rings) (draw-arrows))
         (when (every (lambda (s) (typep s 'specimen)) shapes) (draw-corners))
-        (unless (or *ask* *drag*) (draw-mode-switch (- tray-y 10))))
+        (unless (or *ask* *drag* *choosing-page?*) (draw-mode-switch (- tray-y 10))))
       (draw-label 20 34 (if *scene-file*
                             (format nil "MOTHFORM - ~a" (pathname-name *scene-file*))
                             "MOTHFORM"))
+      (draw-button (- w 540) 14 76 "New" #'new-page (all-shapes))
       (draw-button (- w 456) 14 76 "Open" #'open-scene)
       (draw-button (- w 372) 14 76 "Save" #'save-scene)
       (draw-button (- w 288) 14 76 "Export" #'export-scene)
       (draw-button (- w 180) 14 76 "Undo" #'undo *undo*)
       (draw-button (- w 96) 14 76 "Redo" #'redo *redo*)
       (draw-tray tray-y)
-      (when (and shapes *frame* (not *ask*))
+      (draw-view-help)
+      (when (and shapes *frame* (not *ask*) (not (pages-shown?)))
         (if (rest shapes)
             (draw-several-panel shapes (- tray-y 10))
             (draw-panel (first shapes) (- tray-y 10))))
       (draw-drag-hint)
+      (when (pages-shown?) (draw-pages tray-y))
       (draw-note)
       (when *ask* (draw-question))
       (when (eq (first *drag*) :new)

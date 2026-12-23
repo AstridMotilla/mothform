@@ -1,0 +1,21 @@
+;;; MOTHFORM example: a wizard
+
+; robe and beard
+(cone :width 1.54 :height 1.96 :color #x5f8296 :group 1 :at (0 0 0))
+(cone :width 0.525 :height 0.77 :turn (190 0 0) :color #xf4ead6 :group 1 :at (0 1.54 0.266))
+
+; head
+(ball :size 0.77 :group 1 :at (0 1.365 0))
+(ball :size 0.168 :color #xe8b7c4 :group 1 :at (0 1.624 0.364))
+(ball :size 0.091 :color #x4a3728 :group 1 :at (-0.133 1.75 0.329))
+(ball :size 0.091 :color #x4a3728 :group 1 :at (0.133 1.75 0.329))
+
+; hat
+(ring :size 1.19 :thickness 0.154 :turn (90 0 0) :color #x5f8296 :group 1 :at (0 1.974 -0.595))
+(cone :width 0.945 :height 1.05 :color #x5f8296 :group 1 :at (0 1.932 0))
+
+; hands and staff
+(ball :size 0.252 :group 1 :at (-0.595 0.805 0.28))
+(ball :size 0.252 :group 1 :at (0.735 0.805 0.28))
+(box :width 0.084 :height 2.1 :depth 0.084 :color #x6b4e3a :group 1 :at (0.735 0 0.28))
+(ball :size 0.294 :color #xc8452c :group 1 :at (0.735 2.03 0.28))

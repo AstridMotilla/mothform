@@ -1,0 +1,28 @@
+;;; MOTHFORM example: a robot
+
+; legs and body
+(box :width 0.28 :height 0.56 :depth 0.28 :color #x6b4e3a :group 1 :at (-0.294 0 0))
+(box :width 0.28 :height 0.56 :depth 0.28 :color #x6b4e3a :group 1 :at (0.294 0 0))
+(box :width 1.12 :height 1.05 :depth 0.7 :color #x5f8296 :group 1 :at (0 0.525 0))
+(ball :size 0.182 :color #xc8452c :group 1 :at (-0.28 1.225 0.315))
+(ball :size 0.182 :color #xf0c08a :group 1 :at (0 1.225 0.315))
+(ball :size 0.182 :color #x8a9a4e :group 1 :at (0.28 1.225 0.315))
+
+; arms
+(cone :width 0.252 :height 0.77 :tip 0.7 :color #x6b4e3a :group 1 :at (-0.714 0.665 0))
+(cone :width 0.252 :height 0.77 :tip 0.7 :color #x6b4e3a :group 1 :at (0.714 0.665 0))
+(ring :size 0.385 :thickness 0.112 :color #xf0c08a :group 1 :at (-0.714 0.35 0))
+(ring :size 0.385 :thickness 0.112 :color #xf0c08a :group 1 :at (0.714 0.35 0))
+
+; head
+(cone :width 0.35 :height 0.28 :tip 1 :color #x6b4e3a :group 1 :at (0 1.505 0))
+(box :width 0.91 :height 0.7 :depth 0.665 :color #x5f8296 :group 1 :at (0 1.715 0))
+(ball :size 0.252 :color #xf4ead6 :group 1 :at (-0.21 1.974 0.28))
+(ball :size 0.252 :color #xf4ead6 :group 1 :at (0.21 1.974 0.28))
+(ball :size 0.119 :color #x2b1f17 :group 1 :at (-0.21 2.037 0.378))
+(ball :size 0.119 :color #x2b1f17 :group 1 :at (0.21 2.037 0.378))
+(box :width 0.385 :height 0.07 :depth 0.07 :color #xf4ead6 :group 1 :at (0 1.82 0.329))
+
+; antenna
+(cone :width 0.098 :height 0.385 :tip 0.5 :color #x6b4e3a :group 1 :at (0 2.394 0))
+(ball :size 0.21 :color #xc8452c :group 1 :at (0 2.695 0))

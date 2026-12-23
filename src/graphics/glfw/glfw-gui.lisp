@@ -552,6 +552,8 @@
         (if (eq action :press)
             (table-press (first pos) (second pos) *current-mouse-modifier*)
             (table-release (first pos) (second pos))))
+      (when (member button '(:right :middle))
+        (table-pan-button (eq action :press)))
       (return-from mouse-callback))
     (cond ((eq action :press)
            (mouse-click (first pos) (second pos) button mod-keys)))
