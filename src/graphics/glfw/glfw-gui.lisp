@@ -344,7 +344,10 @@
                    str))))
 ;;;; ---------------------------------------------------------------------------
 
+(defvar *picture-path* nil)             ;where to save a picture, see export.lisp
+
 (defmethod draw-scene-view ((view scene-view))
+  (when *picture-path* (take-picture))
   (3d-setup-buffer)
   (3d-setup-projection)
   (when (and *display-axes?* (not *table-on?*))

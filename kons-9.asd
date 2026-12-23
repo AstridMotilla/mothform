@@ -20,7 +20,8 @@
    #:cl-vectors                         ;for font libraries
    #:origin
    #:clobber
-   #:shasht) 
+   #:shasht
+   #:zpng)                              ;for saving pictures 
   :serial t
   :components
   ((:file "src/package")
@@ -115,6 +116,7 @@
    (:file "src/plugins/molecule")
    (:file "src/specimen-table")
    (:file "src/scene-file")
+   (:file "src/export")
    ))
 
 (asdf:defsystem #:kons-9/testsuite

@@ -120,25 +120,27 @@
 (defun scenes-folder ()
   (ensure-directories-exist (merge-pathnames "Documents/MOTHFORM/" (user-homedir-pathname))))
 
-(defun run-file-window (saving?)
+(defun suggested-path (saving? type)
+  (cond ((and *scene-file* (equal type "moth")) *scene-file*)
+        (*scene-file* (make-pathname :type type :defaults *scene-file*))
+        (saving? (merge-pathnames (make-pathname :name "my-scene" :type type) (scenes-folder)))
+        (t (scenes-folder))))
+
+(defun run-file-window (saving? type description)
   "Show the desktop's own file window. Returns the chosen path as text, or NIL."
-  (let* ((start (uiop:native-namestring
-                 (or *scene-file*
-                     (if saving?
-                         (merge-pathnames "my-scene.moth" (scenes-folder))
-                         (scenes-folder)))))
-         (title (if saving? "Save scene" "Open scene"))
+  (let* ((start (uiop:native-namestring (suggested-path saving? type)))
+         (title (cond ((not saving?) "Open scene") ((equal type "moth") "Save scene") (t "Export")))
          (command (if (probe-file "/usr/bin/kdialog")
                       (list "kdialog" "--title" title
                             (if saving? "--getsavefilename" "--getopenfilename")
-                            start "MOTHFORM scenes (*.moth)")
+                            start description)
                       (append (list "zenity" "--file-selection" "--title" title "--filename" start)
                               (when saving? (list "--save" "--confirm-overwrite")))))
          (answer (string-trim '(#\Newline #\Return)
                               (uiop:run-program command :ignore-error-status t :output :string))))
     (if (string= answer "") nil answer)))
 
-(defun choose-file (saving? then)
+(defun choose-file (saving? then &optional (type "moth") (description "MOTHFORM scenes (*.moth)"))
   "Ask for a file without freezing the table, then call THEN with its path."
   (unless *choosing-file?*
     (setf *choosing-file?* t)
@@ -146,7 +148,7 @@
      (lambda ()
        (unwind-protect
             (handler-case
-                (let ((answer (run-file-window saving?)))
+                (let ((answer (run-file-window saving? type description)))
                   (when answer
                     (setf *file-answer*
                           (lambda () (funcall then (uiop:parse-native-namestring answer))))))
@@ -155,18 +157,22 @@
          (setf *choosing-file?* nil)))
      :name "file window")))
 
+(defun with-file-type (path type then)
+  "Call THEN with PATH, adding the ending TYPE if it is missing."
+  (if (equal (pathname-type path) type)
+      (funcall then path)               ;the file window already asked about replacing
+      (let ((path (uiop:parse-native-namestring
+                   (concatenate 'string (uiop:native-namestring path) "." type))))
+        (if (probe-file path)
+            (ask (format nil "Replace ~a?" (file-namestring path))
+                 (list "Replace" (lambda () (funcall then path)))
+                 (list "Cancel" (constantly nil)))
+            (funcall then path)))))
+
 (defun save-as (&optional (then (constantly nil)))
   (choose-file t (lambda (path)
-                   (flet ((save (path) (when (write-scene-file path) (funcall then))))
-                     (if (equal (pathname-type path) "moth")
-                         (save path)     ;the file window already asked about replacing
-                         (let ((path (uiop:parse-native-namestring
-                                      (concatenate 'string (uiop:native-namestring path) ".moth"))))
-                           (if (probe-file path)
-                               (ask (format nil "Replace ~a?" (file-namestring path))
-                                    (list "Replace" (lambda () (save path)))
-                                    (list "Cancel" (constantly nil)))
-                               (save path))))))))
+                   (with-file-type path "moth"
+                     (lambda (path) (when (write-scene-file path) (funcall then)))))))
 
 (defun save-scene (&optional (then (constantly nil)))
   (if *scene-file*

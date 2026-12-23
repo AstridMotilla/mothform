@@ -158,7 +158,8 @@ and its normal. Returns points, normals and faces."
                          (multiple-value-bind (nx nz) (twisted nx nz v)
                            (values (p! x (* v h) z) (p! nx 0 nz)))))))
              (cap (level normal-y)
-               (list 1 1 (lambda (u v)
+               (list (if (zerop twist) 1 6) (if (zerop twist) 1 6)
+                     (lambda (u v)
                            (multiple-value-bind (x z) (twisted (lerp u (- w) w) (lerp v (- d) d) level)
                              (values (p! x (* level h) z) (p! 0 normal-y 0)))))))
       (list (side (- w) d w d 0 1) (side (- w) (- d) w (- d) 0 -1)
@@ -683,6 +684,7 @@ middle stays put, and if it was standing on the paper it still is."
            (cond (*ask* (when (eq key :escape) (setf *ask* nil)))
                  ((and control? (eq key :s)) (if (member :shift mod-keys) (save-as) (save-scene)))
                  ((and control? (eq key :o)) (open-scene))
+                 ((and control? (eq key :e)) (export-scene))
                  ((eq key :tab) (setf *table-on?* nil) (show-menu self))
                  ((and control? (or (eq key :y) (and (eq key :z) (member :shift mod-keys)))) (redo))
                  ((and control? (eq key :z)) (undo))
@@ -1031,12 +1033,12 @@ middle stays put, and if it was standing on the paper it still is."
   (when (and *note* (> (get-internal-real-time) (cdr *note*))) (setf *note* nil))
   (when *note*
     (let* ((tw (ui-text-width (car *note*))) (x (/ (- (first *window-size*) tw) 2)))
-      (draw-area (card-points (- x 16) 14 (+ tw 32) 30 15) (theme-color :title))
-      (draw-label x 34 (car *note*) :color :paper))))
+      (draw-area (card-points (- x 16) 54 (+ tw 32) 30 15) (theme-color :title))
+      (draw-label x 74 (car *note*) :color :paper))))
 
 (defun draw-question ()
   (destructuring-bind (text . buttons) *ask*
-    (let* ((w 400) (h 116) (x (/ (- (first *window-size*) w) 2)) (y (- (/ (second *window-size*) 2) 130))
+    (let* ((w (max 400 (+ 22 (* 125 (length buttons))))) (h 116) (x (/ (- (first *window-size*) w) 2)) (y (- (/ (second *window-size*) 2) 130))
            (bw (/ (- w 32 (* 10 (1- (length buttons)))) (length buttons))))
       (hot 0 0 (first *window-size*) (second *window-size*) :panel) ;nothing else can be clicked
       (draw-area (list '(0 0) (list (first *window-size*) 0) *window-size* (list 0 (second *window-size*)))
@@ -1066,8 +1068,9 @@ middle stays put, and if it was standing on the paper it still is."
       (draw-label 20 34 (if *scene-file*
                             (format nil "MOTHFORM - ~a" (pathname-name *scene-file*))
                             "MOTHFORM"))
-      (draw-button (- w 372) 14 76 "Open" #'open-scene)
-      (draw-button (- w 288) 14 76 "Save" #'save-scene)
+      (draw-button (- w 456) 14 76 "Open" #'open-scene)
+      (draw-button (- w 372) 14 76 "Save" #'save-scene)
+      (draw-button (- w 288) 14 76 "Export" #'export-scene)
       (draw-button (- w 180) 14 76 "Undo" #'undo *undo*)
       (draw-button (- w 96) 14 76 "Redo" #'redo *redo*)
       (draw-tray tray-y)
