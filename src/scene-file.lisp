@@ -37,29 +37,34 @@
   "The specimen described by FORM, or an error that explains what is wrong with it."
   (let ((kind (and (consp form) (symbolp (first form))
                    (find (symbol-name (first form)) (mapcar #'first *kinds*) :test #'string=)))
-        (settings '()) (at '(0 0 0)) (color (first *swatches*)))
-    (unless kind (error "there is no shape called ~s" (if (consp form) (first form) form)))
-    (unless (and (ignore-errors (list-length form)) (oddp (length form)))
-      (error "a ~(~a~) has a setting without a value" kind))
-    (loop for (key value) on (rest form) by #'cddr
-          for setting = (find key (kind-settings kind) :key #'first)
-          do (cond ((eq key :at)
-                    (unless (and (consp value) (ignore-errors (= 3 (list-length value))))
-                      (error ":at needs three numbers"))
-                    (setf at (mapcar (lambda (v) (read-number v :at)) value)))
-                   ((eq key :color)
-                    (unless (typep value '(integer 0 #xffffff)) (error "strange color ~s" value))
-                    (setf color value))
-                   (setting
-                    (read-number value key)
-                    (setf (getf settings key)
-                          (cond ((eq key :smoothness)
-                                 (clamp (round value) (third setting) (fourth setting)))
-                                ;; sizes of zero or less cannot be drawn
-                                ((plusp (third setting)) (max value 0.01))
-                                (t value))))
-                   (t (error "a ~(~a~) has no setting ~(~s~)" kind key))))
-    (translate-to (make-specimen kind settings color) (apply #'p! at))))
+        (settings '()) (at '(0 0 0)) (turn 0) (color (first *swatches*)))
+    (flet ((three-numbers (value key)
+             (unless (and (consp value) (ignore-errors (= 3 (list-length value))))
+               (error "~(~s~) needs three numbers" key))
+             (mapcar (lambda (v) (read-number v key)) value)))
+      (unless kind (error "there is no shape called ~s" (if (consp form) (first form) form)))
+      (unless (and (ignore-errors (list-length form)) (oddp (length form)))
+        (error "a ~(~a~) has a setting without a value" kind))
+      (loop for (key value) on (rest form) by #'cddr
+            for setting = (find key (kind-settings kind) :key #'first)
+            do (cond ((eq key :at)
+                      (setf at (three-numbers value :at)))
+                     ((eq key :turn)      ;one number, or three
+                      (setf turn (if (listp value) (three-numbers value :turn) (read-number value :turn))))
+                     ((eq key :color)
+                      (unless (typep value '(integer 0 #xffffff)) (error "strange color ~s" value))
+                      (setf color value))
+                     (setting
+                      (read-number value key)
+                      (setf (getf settings key)
+                            (cond ((eq key :smoothness)
+                                   (clamp (round value) (third setting) (fourth setting)))
+                                  ;; sizes of zero or less cannot be drawn
+                                  ((plusp (third setting)) (max value 0.01))
+                                  (t value))))
+                     (t (error "a ~(~a~) has no setting ~(~s~)" kind key))))
+      (translate-to (rotate-to (make-specimen kind settings color) (turn-point turn))
+                    (apply #'p! at)))))
 
 (defun read-scene-file (path)
   "All the specimens in a scene file."

@@ -9,21 +9,22 @@
 
 ;;;; the shapes you can place --------------------------------------------------
 
-;;; Each setting is: (key label lowest highest start-value [:whole] [:more])
-;;; :whole = whole numbers only, :more = shown only after clicking "more..."
+;;; Each setting is: (key label lowest highest start-value [:whole] [:more] [:length])
+;;; :whole = whole numbers only, :more = shown only after clicking "more...",
+;;; :length = grows and shrinks when the shape is resized with the mouse
 (defparameter *kinds*
   '((:ball "Ball"
-     (:size "Size" 0.3 5 1.5) (:turn "Turn" 0 360 0 :whole)
+     (:size "Size" 0.3 5 1.5 :length)
      (:squash "Squash" 0.2 2 1 :more) (:smoothness "Smoothness" 6 64 32 :whole :more))
     (:box "Box"
-     (:width "Width" 0.2 5 1.5) (:height "Height" 0.2 5 1.5) (:depth "Depth" 0.2 5 1.5)
-     (:turn "Turn" 0 360 0 :whole)
+     (:width "Width" 0.2 5 1.5 :length) (:height "Height" 0.2 5 1.5 :length)
+     (:depth "Depth" 0.2 5 1.5 :length)
      (:twist "Twist" -180 180 0 :whole :more))
     (:ring "Ring"
-     (:size "Size" 0.5 5 2.2) (:thickness "Thickness" 0.1 2 0.6) (:turn "Turn" 0 360 0 :whole)
+     (:size "Size" 0.5 5 2.2 :length) (:thickness "Thickness" 0.1 2 0.6 :length)
      (:smoothness "Smoothness" 6 64 40 :whole :more))
     (:cone "Cone"
-     (:width "Width" 0.2 5 1.4) (:height "Height" 0.2 5 2) (:turn "Turn" 0 360 0 :whole)
+     (:width "Width" 0.2 5 1.4 :length) (:height "Height" 0.2 5 2 :length)
      (:tip "Tip" 0 1 0 :more) (:smoothness "Smoothness" 3 64 40 :whole :more))))
 
 (defparameter *swatches* '(#xf0c08a #xc8452c #x8a9a4e #x5f8296 #x6b4e3a #xe8b7c4))
@@ -33,6 +34,7 @@
 (defun setting-default (setting) (fifth setting))
 (defun setting-more? (setting) (member :more setting))
 (defun setting-whole? (setting) (member :whole setting))
+(defun setting-length? (setting) (member :length setting))
 
 (defun hex-color (hex &optional (alpha 1.0))
   (c! (/ (ldb (byte 8 16) hex) 255.0) (/ (ldb (byte 8 8) hex) 255.0)
@@ -171,8 +173,65 @@ and its normal. Returns points, normals and faces."
           (point-normals s) normals
           (point-colors s) (make-array (length points) :initial-element (hex-color (hue s))))
     (compute-face-normals s)
-    (rotate-to s (p! 0 (getf (settings s) :turn) 0))
     s))
+
+;;;; turning and resizing ------------------------------------------------------
+
+(defun turn-angles (s) (angles (rotate (transform s))))
+
+(defun matrix-angles (m)
+  "The x, y and z angles, in degrees, that give rotation matrix M."
+  (let* ((cos-y (sqrt (+ (expt (aref m 0 0) 2) (expt (aref m 0 1) 2))))
+         (y (atan (- (aref m 0 2)) cos-y)))
+    (multiple-value-bind (x z)
+        (if (> cos-y 0.0005)            ;not pointing straight up or down
+            (values (atan (aref m 1 2) (aref m 2 2)) (atan (aref m 0 1) (aref m 0 0)))
+            (values (atan (- (aref m 2 1)) (aref m 1 1)) 0.0))
+      (p! (degrees x) (degrees y) (degrees z)))))
+
+(defun angles-matrix (angles)
+  (make-rotation-matrix (p! (radians (p:x angles)) (radians (p:y angles)) (radians (p:z angles))) :xyz))
+
+(defun shape-center (s)
+  "The middle of S, in the scene."
+  (multiple-value-bind (lo hi) (get-bounds s)
+    (transform-point (p-average lo hi) (transform-matrix (transform s)))))
+
+(defun height-above-paper (s) (p:y (get-bounds-world s)))
+
+(defun change-in-place (s change)
+  "Call CHANGE, which alters the size or angle of S, without S wandering off: its
+middle stays put, and if it was standing on the paper it still is."
+  (let ((center (shape-center s))
+        (standing? (< (abs (height-above-paper s)) 0.005)))
+    (funcall change)
+    (translate-by s (p:- center (shape-center s)))
+    (when standing?
+      (translate-by s (p! 0 (- (height-above-paper s)) 0)))
+    s))
+
+(defun turn-from (s start axis angle)
+  "Turn S around one of the scene's axes by ANGLE degrees, counted from the angles START."
+  (change-in-place s (lambda ()
+                       (rotate-to s (matrix-angles
+                                     (matrix-multiply (angles-matrix start)
+                                                      (make-axis-rotation-matrix
+                                                       (coerce (radians angle) 'single-float)
+                                                       (elt (list +x-axis+ +y-axis+ +z-axis+) axis))))))))
+
+(defun resize-from (s start factor)
+  "Make S FACTOR times as big as it was with the settings START."
+  (let ((lengths (loop for setting in (kind-settings (kind s))
+                       when (setting-length? setting) collect (first setting))))
+    ;; all lengths change together, so stop before any gets too small or big
+    (let ((factor (clamp factor
+                         (loop for key in lengths maximize (/ 0.05 (getf start key)))
+                         (loop for key in lengths minimize (/ 20.0 (getf start key))))))
+      (change-in-place s (lambda ()
+                           (dolist (key lengths)
+                             (setf (getf (settings s) key)
+                                   (/ (round (* factor (getf start key)) 0.01) 100.0)))
+                           (rebuild s))))))
 
 ;;;; table state ---------------------------------------------------------------
 
@@ -184,6 +243,9 @@ and its normal. Returns points, normals and faces."
 (defvar *pending-drop* nil)    ;(kind x y) shape let go of over the paper
 (defvar *show-more?* nil)
 (defvar *frame* nil)           ;selected shape on screen: (left top right bottom)
+(defvar *reach* nil)           ;the frame and the arrows or rings around it: the same four
+(defvar *mode* :move)          ;what the handles on a shape do, :move or :turn
+(defvar *rings* nil)           ;for :turn, three circles on screen: lists of (point . in-front?)
 (defvar *arrows* nil)          ;its arrows on screen: (world-length center x y z)
 (defvar *panel-place* nil)     ;kept while a slider moves, so the panel stays still
 (defvar *undo* '())
@@ -268,14 +330,15 @@ and its normal. Returns points, normals and faces."
 (defun copy-selected ()
   (let ((s (table-shape)))
     (when (typep s 'specimen)
-      (place-specimen (make-specimen (kind s) (settings s) (hue s))
+      (place-specimen (rotate-to (make-specimen (kind s) (settings s) (hue s)) (turn-angles s))
                       (p:+ (offset (translate (transform s))) (p! 1 0 1))))))
 
 (defun change-setting (s key value)
   (unless (eql value (getf (settings s) key))
     (drag-changes-scene)
-    (setf (getf (settings s) key) value)
-    (rebuild s)))
+    (change-in-place s (lambda ()
+                         (setf (getf (settings s) key) value)
+                         (rebuild s)))))
 
 (defun move-slider (key x width mouse-x)
   (let* ((s (table-shape))
@@ -287,13 +350,18 @@ and its normal. Returns points, normals and faces."
 
 ;;;; the same shapes from the prompt -------------------------------------------
 
+(defun turn-point (turn)
+  "TURN is one number, to spin like a top, or three: around x, y and z."
+  (if (listp turn) (apply #'p! turn) (p! 0 turn 0)))
+
 (defun place-from-prompt (kind settings)
-  (let ((known (list* :at :color (mapcar #'first (kind-settings kind)))))
+  (let ((known (list* :at :turn :color (mapcar #'first (kind-settings kind)))))
     (loop for key in settings by #'cddr
           unless (member key known)
             do (error "~(~a~) has no setting ~(~s~). It knows: ~(~{~s~^ ~}~)" kind key known)))
   (let ((at (getf settings :at)))
-    (place-specimen (make-specimen kind settings (getf settings :color (first *swatches*)))
+    (place-specimen (rotate-to (make-specimen kind settings (getf settings :color (first *swatches*)))
+                               (turn-point (getf settings :turn 0)))
                     (if at (apply #'p! at) (free-spot)))))
 
 (defun ball (&rest settings) "Example: (ball :size 2 :at '(0 0 0))" (place-from-prompt :ball settings))
@@ -321,6 +389,10 @@ and its normal. Returns points, normals and faces."
                        for value = (getf (settings s) (first setting))
                        unless (= value (setting-default setting))
                          collect (format nil "~(~s~) ~a" (first setting) (exact-number value)))
+                 (destructuring-bind (x y z) (mapcar #'exact-number (point->list (turn-angles s)))
+                   (cond ((not (and (equal x "0") (equal z "0")))
+                          (list (format nil ":turn ~a(~a ~a ~a)" quote x y z)))
+                         ((not (equal y "0")) (list (format nil ":turn ~a" y)))))
                  (unless (= (hue s) (first *swatches*))
                    (list (format nil ":color #x~(~6,'0x~)" (hue s))))
                  (list (format nil ":at ~a(~{~a~^ ~})" quote (mapcar #'exact-number (point->list at)))))))
@@ -340,7 +412,7 @@ and its normal. Returns points, normals and faces."
         when (and (<= hx x (+ hx hw)) (<= hy y (+ hy hh))) return action))
 
 (defun arrow-at (x y)
-  (when *arrows*
+  (when (and *arrows* (eq *mode* :move))
     (destructuring-bind (length center . tips) *arrows*
       (declare (ignore length))
       (loop for tip in tips
@@ -348,6 +420,51 @@ and its normal. Returns points, normals and faces."
             when (and (> (p-dist tip center) 12)
                       (< (point-line-segment-dist (p! x y 0) (p:lerp center tip 0.35) tip) 9))
               return i))))
+
+(defun ring-at (x y)
+  (when (and *rings* (eq *mode* :turn))
+    (let ((best nil) (nearest 9))
+      (loop for ring in *rings*
+            for axis from 0
+            do (loop for ((p . front?) (q . nil)) on ring
+                     while q
+                     do (let ((d (+ (point-line-segment-dist (p! x y 0) p q) (if front? 0 3))))
+                          (when (< d nearest) (setf nearest d best axis)))))
+      best)))
+
+(defun turn-shape (x y dx dy)
+  "Turn the selected shape by following the ring being dragged."
+  (let ((s (table-shape)))
+    (when (and s *rings*)
+      (destructuring-bind (axis start turned) (rest *drag*)
+        (let* ((ring (elt *rings* axis)) (mouse (p! x y 0)) (step (/ 360.0 (1- (length ring))))
+               ;; which way and how fast the ring runs on screen, where the mouse is
+               (i (loop with best = 0 with nearest = 1e9
+                        for (p . nil) in (butlast ring) for i from 0
+                        for d = (p-dist p mouse)
+                        when (< d nearest) do (setf nearest d best i)
+                        finally (return best)))
+               (along (p:- (car (elt ring (1+ i))) (car (elt ring i))))
+               (radius (loop for (p . nil) in ring maximize (p-dist p (second *arrows*))))
+               (speed (max (p:length along) (* radius 0.35 (radians step))))
+               (turned (+ turned (/ (* step (+ (* dx (p:x along)) (* dy (p:y along))))
+                                    (* speed speed)))))
+          (drag-changes-scene)
+          (setf (fourth *drag*) turned)
+          (turn-from s start axis (turn-shown turned)))))))
+
+(defun snapping? ()
+  (or (eq :press (glfw:get-key :left-shift)) (eq :press (glfw:get-key :right-shift))))
+
+(defun turn-shown (turned)
+  (if (snapping?) (* 15 (round turned 15)) (round turned)))
+
+(defun resize-shape (x y)
+  (let ((s (table-shape)))
+    (when (typep s 'specimen)
+      (destructuring-bind (start center distance) (rest *drag*)
+        (drag-changes-scene)
+        (resize-from s start (/ (p-dist (p! x y 0) center) distance))))))
 
 (defun table-press (x y navigating?)
   (let ((action (hit-at x y)))
@@ -358,9 +475,18 @@ and its normal. Returns points, normals and faces."
                      *drag* action)
        (move-slider (second action) (third action) (fourth action) x))
       (:new (setf *drag* action))
+      (:corner (let ((center (destructuring-bind (left top right bottom) *frame*
+                               (p! (/ (+ left right) 2) (/ (+ top bottom) 2) 0))))
+                 (setf *before-drag* (table-snapshot)
+                       *drag* (list :resize (copy-list (settings (table-shape))) center
+                                    (max 5.0 (p-dist center (p! x y 0)))))))
       (:panel nil)
-      (t (let ((arrow (and (not navigating?) (arrow-at x y))))
-           (cond (arrow
+      (t (let ((arrow (and (not navigating?) (arrow-at x y)))
+               (ring (ring-at x y)))    ;also with SHIFT, which snaps
+           (cond (ring
+                  (setf *before-drag* (table-snapshot)
+                        *drag* (list :turn ring (turn-angles (table-shape)) 0.0)))
+                 (arrow
                   (setf *before-drag* (table-snapshot)
                         *drag* (list :arrow arrow)))
                  (navigating? (setf *drag* (list :paper t)))
@@ -399,6 +525,8 @@ and its normal. Returns points, normals and faces."
                  (move-slider key left width x))))
     (:arrow (move-shape dx dy (second *drag*)))
     (:body (move-shape dx dy nil))
+    (:turn (turn-shape x y dx dy))
+    (:resize (resize-shape x y))
     (:paper (setf (second *drag*) t)
      (do-3d-navigation x y dx dy))))
 
@@ -492,16 +620,34 @@ and its normal. Returns points, normals and faces."
             (t (select-only nil)))))
   (let ((s (table-shape)))
     (if (null s)
-        (setf *frame* nil *arrows* nil)
+        (setf *frame* nil *arrows* nil *rings* nil)
         (multiple-value-bind (lo hi) (get-bounds-world s)
           (let* ((corners (mapcar #'window-point (outline-points s lo hi)))
-                 (center (p-average lo hi))
-                 (length (* 0.12 (p-dist center (gl-get-camera-position)))))
+                 (center (shape-center s))
+                 (eye (gl-get-camera-position))
+                 (length (* 0.12 (p-dist center eye))))
+            (setf *rings*
+                  (when (and (eq *mode* :turn) (typep (transform s) 'euler-transform))
+                    (loop for (side up) in (list (list +y-axis+ +z-axis+) (list +z-axis+ +x-axis+)
+                                                 (list +x-axis+ +y-axis+))
+                          collect (loop for i to 48
+                                        for a = (coerce (* i (/ pi 24)) 'single-float)
+                                        for p = (p:+ center
+                                                     (p:+ (p:scale side (* 1.15 length (cos a)))
+                                                          (p:scale up (* 1.15 length (sin a)))))
+                                        collect (cons (window-point p)
+                                                      (<= (p-dist p eye) (p-dist center eye)))))))
             (setf *frame* (list (reduce #'min corners :key #'p:x) (reduce #'min corners :key #'p:y)
                                 (reduce #'max corners :key #'p:x) (reduce #'max corners :key #'p:y))
                   *arrows* (list* length (window-point center)
                                   (loop for axis in (list +x-axis+ +y-axis+ +z-axis+)
-                                        collect (window-point (p:+ center (p:scale axis length)))))))))))
+                                        collect (window-point (p:+ center (p:scale axis length))))))
+            ;; room for arrows or rings, the same for both so that nothing jumps
+            (let* ((middle (second *arrows*))
+                   (r (* 1.2 (loop for tip in (cddr *arrows*) maximize (p-dist tip middle)))))
+              (destructuring-bind (left top right bottom) *frame*
+                (setf *reach* (list (min left (- (p:x middle) r)) (min top (- (p:y middle) r))
+                                    (max right (+ (p:x middle) r)) (max bottom (+ (p:y middle) r)))))))))))
 
 ;;;; drawing -------------------------------------------------------------------
 
@@ -586,6 +732,53 @@ and its normal. Returns points, normals and faces."
                    (draw-area (list (off bx by 7) (list (p:x tip) (p:y tip)) (off bx by -7))
                               color color))))))
 
+(defun draw-rings ()
+  (let ((held (if (eq (first *drag*) :turn)
+                  (second *drag*)
+                  (and (null *drag*) (ring-at *current-mouse-pos-x* *current-mouse-pos-y*)))))
+    (loop for front-now in '(nil t)     ;the far halves first
+          do (loop for ring in *rings*
+                   for name in '(:axis-x :axis-y :axis-z)
+                   for axis from 0
+                   do (gl-set-color (theme-color name (if front-now 1.0 0.3)))
+                      (gl:line-width (* (if (eql axis held) 5 3) (monitor-scale *drawing-settings*)))
+                      (gl:begin :lines)
+                      (loop for ((p . front?) (q . nil)) on ring
+                            while q
+                            when (eq front? front-now)
+                              do (gl:vertex (p:x p) (p:y p)) (gl:vertex (p:x q) (p:y q)))
+                      (gl:end)))))
+
+(defun draw-corners ()
+  (destructuring-bind (left top right bottom) *frame*
+    (loop for (x y) in (list (list (- left 6) (- top 6)) (list (+ right 6) (- top 6))
+                             (list (- left 6) (+ bottom 6)) (list (+ right 6) (+ bottom 6)))
+          do (draw-area (circle-points x y (if (mouse-over? (- x 9) (- y 9) 18 18) 7 5))
+                        (theme-color :paper) (theme-color :selection) 2)
+             (hot (- x 9) (- y 9) 18 18 :corner))))
+
+(defun draw-mode-switch (lowest)
+  (destructuring-bind (left top right bottom) *reach*
+    (declare (ignore top))
+    (let ((x (clamp (- (/ (+ left right) 2) 73) 10 (- (first *window-size*) 156)))
+          (y (clamp (+ bottom 18) 56 (- lowest 30))))
+      (loop for (mode label) in '((:move "Move") (:turn "Turn"))
+            for bx from x by 76
+            do (let ((mode mode))
+                 (draw-button bx y 70 label (lambda () (setf *mode* mode)))
+                 (when (eq mode *mode*)
+                   (draw-area (card-points bx y 70 30) (theme-color :title) (theme-color :ink))
+                   (draw-label (+ bx 35) (+ y 20) label :align :center :color :paper)))))))
+
+(defun draw-drag-hint ()
+  "A small label by the mouse while turning."
+  (when (eq (first *drag*) :turn)
+    (let* ((text (format nil "~d deg~:[ (SHIFT: steps)~;~]" (turn-shown (fourth *drag*)) (snapping?)))
+           (w (+ 20 (ui-text-width text)))
+           (x (- *current-mouse-pos-x* (/ w 2))) (y (- *current-mouse-pos-y* 48)))
+      (draw-area (card-points x y w 26) (theme-color :title))
+      (draw-label (+ x 10) (+ y 18) text :color :paper))))
+
 (defun draw-slider (s setting x y w)
   (destructuring-bind (key label lo hi &rest more) setting
     (declare (ignore more))
@@ -601,13 +794,13 @@ and its normal. Returns points, normals and faces."
       (hot (- x 8) (- track 11) (+ w 16) 22 :slider key x w))))
 
 (defun panel-corner (w h lowest)
-  (let ((place (destructuring-bind (left top right bottom) *frame*
+  (let ((place (destructuring-bind (left top right bottom) *reach*
                  (declare (ignore bottom))
                  (list (cond ((< (+ right 20 w 10) (first *window-size*)) (+ right 20))
                              ((> (- left 20 w) 10) (- left 20 w))
                              (t (- (first *window-size*) w 10)))
                        top))))
-    (unless (and *panel-place* (eq (first *drag*) :slider))
+    (unless (and *panel-place* (member (first *drag*) '(:slider :turn :resize)))
       (setf *panel-place* place))
     (list (max 10 (first *panel-place*))
           (max 56 (min (second *panel-place*) (- lowest h))))))
@@ -702,7 +895,9 @@ and its normal. Returns points, normals and faces."
         (destructuring-bind (left top right bottom) *frame*
           (draw-outline (card-points (- left 6) (- top 6) (+ 12 (- right left)) (+ 12 (- bottom top)) 6)
                         (theme-color :selection) 2))
-        (draw-arrows))
+        (if (eq *mode* :turn) (draw-rings) (draw-arrows))
+        (when (typep s 'specimen) (draw-corners))
+        (unless (or *ask* *drag*) (draw-mode-switch (- tray-y 10))))
       (draw-label 20 34 (if *scene-file*
                             (format nil "MOTHFORM - ~a" (pathname-name *scene-file*))
                             "MOTHFORM"))
@@ -712,6 +907,7 @@ and its normal. Returns points, normals and faces."
       (draw-button (- w 96) 14 76 "Redo" #'redo *redo*)
       (draw-tray tray-y)
       (when (and s *frame* (not *ask*)) (draw-panel s (- tray-y 10)))
+      (draw-drag-hint)
       (draw-note)
       (when *ask* (draw-question))
       (when (eq (first *drag*) :new)
