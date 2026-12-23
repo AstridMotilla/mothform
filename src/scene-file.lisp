@@ -1,0 +1,190 @@
+(in-package #:kons-9)
+
+;;;; MOTHFORM: saving and opening scenes =======================================
+;;;;
+;;;; A scene is a small text file with one shape per line, for example
+;;;;   (ring :thickness 1.05 :turn 40 :at (0 0 0))
+;;;; Files are only read, never run as code, so opening one is always safe.
+
+(defvar *scene-file* nil)      ;where the scene was last saved or opened
+(defvar *saved-text* nil)      ;what the scene looked like then
+(defvar *note* nil)            ;short message on the table: (text . time to hide it)
+(defvar *ask* nil)             ;question on the table: (text (button-text function) ...)
+(defvar *file-answer* nil)     ;function to call on the next frame, set by the file window
+(defvar *choosing-file?* nil)
+
+(defun note (text &rest args)
+  (setf *note* (cons (apply #'format nil text args)
+                     (+ (get-internal-real-time) (* 4 internal-time-units-per-second)))))
+
+(defun ask (text &rest buttons) (setf *ask* (cons text buttons)))
+
+;;;; scene <-> text ------------------------------------------------------------
+
+(defun scene-text ()
+  (format nil "~{~a~%~}"
+          (loop for s in (children-as-list (shape-root (table-scene)))
+                when (typep s 'specimen) collect (specimen-code s))))
+
+(defun unsaved-changes? () (string/= (scene-text) (or *saved-text* "")))
+
+(defun read-number (value what)
+  (if (and (realp value) (< (abs value) 10000))
+      value
+      (error "~(~a~) should be a number, not ~s" what value)))
+
+(defun form-specimen (form)
+  "The specimen described by FORM, or an error that explains what is wrong with it."
+  (let ((kind (and (consp form) (symbolp (first form))
+                   (find (symbol-name (first form)) (mapcar #'first *kinds*) :test #'string=)))
+        (settings '()) (at '(0 0 0)) (color (first *swatches*)))
+    (unless kind (error "there is no shape called ~s" (if (consp form) (first form) form)))
+    (unless (and (ignore-errors (list-length form)) (oddp (length form)))
+      (error "a ~(~a~) has a setting without a value" kind))
+    (loop for (key value) on (rest form) by #'cddr
+          for setting = (find key (kind-settings kind) :key #'first)
+          do (cond ((eq key :at)
+                    (unless (and (consp value) (ignore-errors (= 3 (list-length value))))
+                      (error ":at needs three numbers"))
+                    (setf at (mapcar (lambda (v) (read-number v :at)) value)))
+                   ((eq key :color)
+                    (unless (typep value '(integer 0 #xffffff)) (error "strange color ~s" value))
+                    (setf color value))
+                   (setting
+                    (read-number value key)
+                    (setf (getf settings key)
+                          (cond ((eq key :smoothness)
+                                 (clamp (round value) (third setting) (fourth setting)))
+                                ;; sizes of zero or less cannot be drawn
+                                ((plusp (third setting)) (max value 0.01))
+                                (t value))))
+                   (t (error "a ~(~a~) has no setting ~(~s~)" kind key))))
+    (translate-to (make-specimen kind settings color) (apply #'p! at))))
+
+(defun read-scene-file (path)
+  "All the specimens in a scene file."
+  (with-open-file (in path :external-format :utf-8)
+    (when (> (file-length in) 5000000) (error "the file is too big"))
+    (let ((*read-eval* nil)
+          (*read-default-float-format* 'single-float)
+          (*package* (find-package :kons-9))
+          (end (list nil)))
+      (loop for form = (read in nil end)
+            until (eq form end) collect (form-specimen form)))))
+
+;;;; save and open -------------------------------------------------------------
+
+(defun write-scene-file (path)
+  "Returns true if the scene was saved."
+  (handler-case
+      (let ((text (scene-text))
+            (others (count-if-not (lambda (s) (typep s 'specimen))
+                                  (children-as-list (shape-root (table-scene)))))
+            (draft (make-pathname :type "moth-part" :defaults path)))
+        ;; write next to it first, so a failure never ruins the old file
+        (with-open-file (out draft :direction :output :if-exists :supersede
+                                   :external-format :utf-8)
+          (format out ";;; MOTHFORM scene~%~a" text))
+        (rename-file draft path)
+        (setf *scene-file* path *saved-text* text)
+        (if (plusp others)
+            (note "Saved, but without ~d shape~:p from the old menus" others)
+            (note "Saved ~a" (file-namestring path)))
+        t)
+    (error (e) (note "Could not save") (format t "~&Could not save ~a: ~a~%" path e) nil)))
+
+(defun open-scene-file (path)
+  "Returns true if the scene was opened. If not, the table stays as it was."
+  (handler-case
+      (let ((specimens (read-scene-file path)))
+        (select-only nil)
+        (clear-scene (table-scene))
+        (dolist (s specimens) (add-shape (table-scene) s))
+        (setf *undo* '() *redo* '()
+              *scene-file* (pathname path) *saved-text* (scene-text))
+        (note "Opened ~a" (file-namestring path))
+        t)
+    (error (e) (note "Could not open that file")
+      (format t "~&Could not open ~a: ~a~%" path e) nil)))
+
+(defun scenes-folder ()
+  (ensure-directories-exist (merge-pathnames "Documents/MOTHFORM/" (user-homedir-pathname))))
+
+(defun run-file-window (saving?)
+  "Show the desktop's own file window. Returns the chosen path as text, or NIL."
+  (let* ((start (uiop:native-namestring
+                 (or *scene-file*
+                     (if saving?
+                         (merge-pathnames "my-scene.moth" (scenes-folder))
+                         (scenes-folder)))))
+         (title (if saving? "Save scene" "Open scene"))
+         (command (if (probe-file "/usr/bin/kdialog")
+                      (list "kdialog" "--title" title
+                            (if saving? "--getsavefilename" "--getopenfilename")
+                            start "MOTHFORM scenes (*.moth)")
+                      (append (list "zenity" "--file-selection" "--title" title "--filename" start)
+                              (when saving? (list "--save" "--confirm-overwrite")))))
+         (answer (string-trim '(#\Newline #\Return)
+                              (uiop:run-program command :ignore-error-status t :output :string))))
+    (if (string= answer "") nil answer)))
+
+(defun choose-file (saving? then)
+  "Ask for a file without freezing the table, then call THEN with its path."
+  (unless *choosing-file?*
+    (setf *choosing-file?* t)
+    (sb-thread:make-thread
+     (lambda ()
+       (unwind-protect
+            (handler-case
+                (let ((answer (run-file-window saving?)))
+                  (when answer
+                    (setf *file-answer*
+                          (lambda () (funcall then (uiop:parse-native-namestring answer))))))
+              (error (e) (note "Could not show the file window")
+                (format t "~&File window: ~a~%" e)))
+         (setf *choosing-file?* nil)))
+     :name "file window")))
+
+(defun save-as (&optional (then (constantly nil)))
+  (choose-file t (lambda (path)
+                   (flet ((save (path) (when (write-scene-file path) (funcall then))))
+                     (if (equal (pathname-type path) "moth")
+                         (save path)     ;the file window already asked about replacing
+                         (let ((path (uiop:parse-native-namestring
+                                      (concatenate 'string (uiop:native-namestring path) ".moth"))))
+                           (if (probe-file path)
+                               (ask (format nil "Replace ~a?" (file-namestring path))
+                                    (list "Replace" (lambda () (save path)))
+                                    (list "Cancel" (constantly nil)))
+                               (save path))))))))
+
+(defun save-scene (&optional (then (constantly nil)))
+  (if *scene-file*
+      (when (write-scene-file *scene-file*) (funcall then))
+      (save-as then)))
+
+(defun when-safe (then)
+  "Call THEN, but first offer to save if there are unsaved changes."
+  (if (unsaved-changes?)
+      (ask "Save your changes first?"
+           (list "Save" (lambda () (save-scene then)))
+           (list "Don't save" then)
+           (list "Cancel" (constantly nil)))
+      (funcall then)))
+
+(defun open-scene ()
+  (when-safe (lambda () (choose-file nil #'open-scene-file))))
+
+;;;; closing the window --------------------------------------------------------
+
+(defun really-close? ()
+  "Called when the window is asked to close. False keeps it open to ask about saving."
+  (or *closing?*
+      (not (unsaved-changes?))
+      (progn
+        (glfw:set-window-should-close glfw:*window* nil)
+        (setf *table-on?* t)
+        (when-safe (lambda ()
+                     (setf *closing?* t)
+                     (glfw:set-window-should-close)))
+        nil)))

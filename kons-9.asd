@@ -27,6 +27,7 @@
    ;; utils & math
    (:file "src/kernel/utils")
    (:file "src/kernel/color")
+   (:file "src/theme")
    (:file "src/kernel/point-origin")
    (:file "src/kernel/matrix")
    (:file "src/kernel/noise")
@@ -112,6 +113,8 @@
    (:file "src/plugins/obj")
    (:file "src/plugins/stl")
    (:file "src/plugins/molecule")
+   (:file "src/specimen-table")
+   (:file "src/scene-file")
    ))
 
 (asdf:defsystem #:kons-9/testsuite

@@ -104,6 +104,7 @@
   (ascender)
   (descender)
   (text-height)
+  (scale 1.0)                           ;screen pixels per logical unit
   (glyphs (make-hash-table)))
 
 (defun get-font-glyph (font char)
@@ -360,15 +361,16 @@
 	  (values))))))
 
 (defun font-render-char (font draw-list pos-x pos-y col char)
-  (with-slots (ascender descender text-height size) font
+  (with-slots (ascender descender text-height size scale) font
     (let ((glyph (get-font-glyph font char)))
       (when (null glyph) (return-from font-render-char (values nil 0.0)))
       (with-slots (texture left top width height advance u0 v0 u1 v1) glyph
 	(when (prim-reserve draw-list 6 4)
-	  (let* ((x (clampf (+ pos-x left)))
-		 (y (clampf (- pos-y top)))
-		 (width (clampf (+ x width)))
-		 (height (clampf (+ y height)))
+	  ;; glyphs are drawn at real screen size; start them on whole pixels
+	  (let* ((x (clampf (/ (+ (round (* pos-x scale)) left) scale)))
+		 (y (clampf (/ (- (round (* pos-y scale)) top) scale)))
+		 (width (clampf (+ x (/ width scale))))
+		 (height (clampf (+ y (/ height scale))))
 		 (u0 (clampf u0))
 		 (v0 (clampf v0))
 		 (u1 (clampf u1))
@@ -382,7 +384,7 @@
 			  u0 v0
 			  u1 v1
 			  col)
-	    (values t advance)))))))
+	    (values t (/ advance scale))))))))
 
 (defun font-render-text (font draw-list pos-x pos-y col text)
   (loop for char across text
@@ -396,11 +398,24 @@
 	   (font-render-char font draw-list (+ pos-x offset-x) pos-y col #\?)))
        (incf offset-x advance)))
 
+(defun load-ui-font ()
+  "Load the UI font at the real pixel size of the current screen."
+  (let* ((scale (monitor-scale *drawing-settings*))
+         (font (ensure-font (default-font *drawing-settings*)
+                            (max 1 (round (* *theme-font-size* scale))))))
+    (setf (font-scale font) scale)
+    (setf *ui-font-width* (/ (glyph-sprite-advance (get-font-glyph font #\M)) scale))
+    (setf *current-font* font)))
+
 (defun text-engine-begin-frame ()
+  ;; reload if the window moved to a screen with another scale
+  (when (and (boundp '*current-font*)
+             (/= (font-scale *current-font*) (monitor-scale *drawing-settings*)))
+    (load-ui-font))
   (reinitialize-draw-list *draw-list*)
   (values))
 
-(defun render-text (pos-x pos-y text &key (color #x000000ff))
+(defun render-text (pos-x pos-y text &key (color (theme-text-color :ink)))
   (when (not (ui-is-clipped? pos-x pos-y
                              (+ pos-x (ui-text-width text)) (+ pos-y *ui-font-height*)))
     (font-render-text *current-font* *draw-list* pos-x pos-y color text)))

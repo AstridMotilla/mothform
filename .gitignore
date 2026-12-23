@@ -1,3 +1,9 @@
 
 .DS_Store
 .vscode
+
+# only on this computer
+/mothform.desktop
+/icon-previews/
+/layout-previews/
+/theme-previews.png

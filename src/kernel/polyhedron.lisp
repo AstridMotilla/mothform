@@ -139,7 +139,7 @@
   (if (point-colors polyh)
       (mapcar (lambda (pref) (aref (point-colors polyh) pref))
               face)
-      (mapcar (lambda (pref) (declare (ignore pref)) (c! 1 1 1))
+      (mapcar (lambda (pref) (declare (ignore pref)) (shading-color *drawing-settings*))
               face)))
 
 (defmethod triangles-list ((polyh polyhedron) &key (matrix nil))

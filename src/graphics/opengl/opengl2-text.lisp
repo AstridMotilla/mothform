@@ -114,6 +114,6 @@
 	  (restore-render-state last-texture last-polygon-mode last-viewport last-scissor-box last-tex-env-mode))))))
 
 (defun initial-text-engine-setup ()
-  (setq *current-font* (ensure-font))
+  (load-ui-font)
   (setq *draw-list* (initialize-draw-list (make-draw-list)))
   (values))

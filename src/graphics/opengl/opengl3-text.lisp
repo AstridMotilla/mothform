@@ -65,7 +65,7 @@
       (setf vbo-handle (elt (gl:gen-buffers 1) 0))
       (setf elements-handle (elt (gl:gen-buffers 1) 0))
 	
-      (setq *current-font* (ensure-font))
+      (load-ui-font)
 	
       (glBindTexture_foo GL_TEXTURE_2D last-texture)
       ;;(gl:bind-buffer :array-buffer last-array-buffer)
@@ -302,8 +302,8 @@
 					  (load-time-value (cffi:foreign-slot-offset '(:struct standard-draw-list-vertex) 'red))))))))))
 
 (defun render-draw-lists (draw-lists display-pos-x display-pos-y display-size-x display-size-y)
-  (let ((fb-width (* display-size-x (monitor-scale *drawing-settings*)))
-	(fb-height (* display-size-y (monitor-scale *drawing-settings*))))
+  (let ((fb-width (round (* display-size-x (monitor-scale *drawing-settings*))))
+	(fb-height (round (* display-size-y (monitor-scale *drawing-settings*)))))
     
     (when (or (zerop fb-width) (zerop fb-height))
       (return-from render-draw-lists nil))

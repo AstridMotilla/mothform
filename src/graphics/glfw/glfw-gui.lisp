@@ -1,6 +1,8 @@
 (in-package #:kons-9)
 
-(defparameter *window-size* '(960 540))
+(defparameter *window-size* '(1200 720))
+(defvar *closing?* nil)                 ;see scene-file.lisp
+(defparameter *table-on?* t)            ;easy mode, see specimen-table.lisp
 (defparameter *current-mouse-pos-x* 0)
 (defparameter *current-mouse-pos-y* 0)
 (defparameter *current-mouse-modifier* nil)
@@ -130,7 +132,7 @@
         (setf (ui-y contents) (min 20 (ui-y contents)))))))
 
 (defun app-command-table (view)
-  (let ((table (make-instance 'command-table :title "kons-9")))
+  (let ((table (make-instance 'command-table :title "MOTHFORM")))
     (ct-subtable :S "Scene" (scene-command-table view))
     (ct-subtable :E "Edit" (edit-command-table view))
     (ct-subtable :C "Create" (create-command-table view))
@@ -249,6 +251,7 @@
     (ct-entry :7 "Toggle World Axes Display" (setf *display-axes?* (not *display-axes?*)))
     (ct-entry :8 "Set Bright Theme" (set-theme-bright))
     (ct-entry :9 "Set Dark Theme" (set-theme-dark))
+    (ct-entry :0 "Set Moth Paper Theme" (set-theme-moth-paper))
     table))
 
 (defun context-command-table ()
@@ -344,7 +347,7 @@
 (defmethod draw-scene-view ((view scene-view))
   (3d-setup-buffer)
   (3d-setup-projection)
-  (when *display-axes?*
+  (when (and *display-axes?* (not *table-on?*))
     (draw-world-axes))
   (when *display-ground-plane?*
     (draw-ground-plane))
@@ -356,6 +359,8 @@
     (draw (scene view)))
 
   (3d-cleanup-render)
+
+  (when *table-on?* (table-update-3d))
 
   ;; object picking
 
@@ -369,12 +374,14 @@
   ;; draw scene ui
   (text-engine-begin-frame)
   (draw-3d-text-list)
-  (draw-scene-view-ui view)
+  (if *table-on?*
+      (draw-table)
+      (draw-scene-view-ui view))
   (text-engine-end-frame)
 
   ;; draw scene ui overlay (e.g. choice menus)
   (text-engine-begin-frame)
-  (draw-scene-view-ui-overlay view)
+  (unless *table-on?* (draw-scene-view-ui-overlay view))
   (text-engine-end-frame)
 
   (3d-flush-render))
@@ -506,7 +513,7 @@
 ;;XXX This doesn't work on wayland. I think wayland expects clients
 ;; to draw the window decorations themselves
 (defun update-window-title (window)
-  (glfw:set-window-title (format nil "kons-9 | window ~A" *window-size*) window))
+  (glfw:set-window-title "MOTHFORM" window))
 
 (glfw:def-key-callback key-callback (window key scancode action mod-keys)
   (declare (ignore scancode))
@@ -537,6 +544,12 @@
     (setf *current-mouse-pos-x* (first pos))
     (setf *current-mouse-pos-y* (second pos))
     (setf *current-mouse-modifier* (and mod-keys (car mod-keys)))
+    (when *table-on?*
+      (when (eq button :left)
+        (if (eq action :press)
+            (table-press (first pos) (second pos) *current-mouse-modifier*)
+            (table-release (first pos) (second pos))))
+      (return-from mouse-callback))
     (cond ((eq action :press)
            (mouse-click (first pos) (second pos) button mod-keys)))
     (when (simple-click-left-p button action)
@@ -549,12 +562,19 @@
         (dy (- y *current-mouse-pos-y*)))
     (setf *current-mouse-pos-x* x)
     (setf *current-mouse-pos-y* y)
+    (when *table-on?*
+      (table-move x y dx dy)
+      (return-from cursor-position-callback))
     (let ((action (glfw:get-mouse-button :left window)))
       (cond ((eq action :press)
              (mouse-dragged x y dx dy))
             (t
              (mouse-moved x y dx dy)))))
   (simple-click-disturbed))
+
+(glfw:def-scroll-callback scroll-callback (window x y)
+  (declare (ignore window x))
+  (table-zoom y))
 
 (defun register-choice-menu (menu x y)
   (setf *current-choice-menu-and-pos* (list menu x y)))
@@ -635,19 +655,29 @@
          (incf *cam-x-rot* dy)
          (incf *cam-y-rot* dx))))
 
+;;; Window sizes are in logical units, but OpenGL draws in real pixels. With
+;;; fractional screen scaling (e.g. 125%) the two differ, so use their ratio.
+(defun update-monitor-scale (window-width framebuffer-width)
+  (let* ((settings *drawing-settings*)
+         (new-scale (/ framebuffer-width window-width 1.0))
+         (change (/ new-scale (monitor-scale settings))))
+    (unless (= change 1.0)
+      (setf (monitor-scale settings) new-scale)
+      ;; keep points and lines the same apparent size
+      (setf (point-size settings) (* change (point-size settings)))
+      (setf (line-thickness settings) (* change (line-thickness settings)))
+      (setf (axes-thickness settings) (* change (axes-thickness settings)))
+      (setf (secondary-line-thickness settings)
+            (* change (secondary-line-thickness settings))))))
+
 (defun update-gl-3d-viewport ()
-  (let* ((w (first *window-size*))
-         (h (second *window-size*)))
-    ;;      (x0 (* w .25))
-    ;;      (y0 (* h .25))
-    ;;      (w0 (* w .50))
-    ;;      (h0 (* h .75)))
-    ;; (setf *viewport-aspect-ratio* (/ w0 h0))
-    ;; (gl:viewport x0 y0 w0 h0)))
-    (setf *viewport-aspect-ratio* (/ w h))
-    ;; TODO -- figure out why this is half-size viewport on retina display
-#-:darwin(gl:viewport 0 0 w h)
-    ))
+  (destructuring-bind (w h) *window-size*
+    (destructuring-bind (fb-w fb-h) (glfw:get-framebuffer-size)
+      (unless (or (zerop w) (zerop h) (zerop fb-w) (zerop fb-h)) ;minimized
+        (update-monitor-scale w fb-w)
+        (setf *viewport-aspect-ratio* (/ w h))
+        ;; TODO -- macOS is left alone: not tested there
+        #-darwin(gl:viewport 0 0 fb-w fb-h)))))
 
 (defun window-resized (window w h)
   ;; (format t "window-resized: win: ~a, w: ~a, h: ~a ~%" window w h)
@@ -680,11 +710,11 @@
 (defun update-status-bar-for-scene ()
   (let* ((scene (scene *scene-view*))
          (status-bar (status-bar *scene-view*))
-         (menu-str (format nil "TAB: hide menu. L-ARROW: previous menu."))
-         (mouse-str "Mouse: orbit, [ALT] pan, [SHIFT] in/out. TAB: show/hide menu.")
+         (menu-str (format nil "TAB: hide menu. LEFT: previous menu."))
+         (mouse-str "Drag: orbit. ALT: pan. SHIFT: in/out. TAB: menu.")
          (mouse-binding-str (mouse-binding-string *scene-view*))
          (inspector-str (if (> (length (children (ui-contents *scene-view*))) 0)
-                            "UP/DN-ARROW: scroll inspectors. ESC: close inspectors, SHIFT-L-ARROW: close last inspector."
+                            "UP/DOWN: scroll. ESC: close all. SHIFT+LEFT: close last."
                             ""))
          (secondary-str (if mouse-binding-str
                             mouse-binding-str
@@ -708,13 +738,22 @@
                                    (t
                                     (strcat menu-str " " secondary-str))))
     (if *ui-interactive-mode*
-        (setf (bg-color status-bar) (c! .2 1 .2 0.5))
-        (setf (bg-color status-bar) (c! 1 1 1 0.5)))))
+        (setf (bg-color status-bar) (theme-color :active 0.9))
+        (setf (bg-color status-bar) (theme-color :bar 0.9)))))
 
 (defun update-clip-rect ()
   (setf *ui-clip-rect* (make-instance 'ui-rect
                                       :ui-x 0 :ui-y 0
                                       :ui-w (first *window-size*) :ui-h (second *window-size*))))
+
+(defun name-window-for-desktop ()
+  "Tell the desktop this window belongs to mothform.desktop, so it shows our icon.
+Call after GLFW starts and before the window is made. Needs GLFW 3.4."
+  #+linux
+  (multiple-value-bind (major minor) (%glfw:get-version)
+    (when (or (> major 3) (and (= major 3) (>= minor 4)))
+      (loop for hint in '(#x00026001 #x00024001 #x00024002) ;Wayland app id, X11 class and name
+            do (cffi:foreign-funcall "glfwWindowHintString" :int hint :string "mothform" :void)))))
 
 (defun show-window (scene &optional (command-table nil))
   ;; XXX TODO assert that this is running on the main thread.
@@ -731,7 +770,10 @@
          :overflow
          :underflow
          :divide-by-zero)
-      (glfw:with-init-window (:title "kons-9" :width (first *window-size*) :height (second *window-size*))
+      (glfw:with-init
+       (name-window-for-desktop)
+       (glfw:with-window (:title "MOTHFORM" :width (first *window-size*) :height (second *window-size*)
+                              :samples 4) ;smooth edges
         ;; (let ((app-view (make-instance 'app-view)))
         ;;   (setf (scene (scene-view app-view)) scene)
         ;;   (setf *scene-view* (scene-view app-view))
@@ -747,11 +789,8 @@
           (setf *scene-view* scene-view)
           (update-clip-rect)
 
-          ;; assume monitor scale is same in x and y, just use first value
-          ;; also assume we are running on the "primary" monitor
-          ;; use FLOOR due to bug encountered with user's 4K monitor setting of 1.1458334
-          (setf (monitor-scale *drawing-settings*)
-                (floor (first (glfw:get-monitor-content-scale (glfw:get-primary-monitor)))))
+          ;; UPDATE-GL-3D-VIEWPORT sets the real scale, now and on every frame
+          (setf (monitor-scale *drawing-settings*) 1.0)
           (set-lines-thin)
 
           (setf %gl:*gl-get-proc-address* #'glfw:get-proc-address)
@@ -759,6 +798,7 @@
           (glfw:set-char-callback 'char-callback)
           (glfw:set-mouse-button-callback 'mouse-callback)
           (glfw:set-cursor-position-callback 'cursor-position-callback)
+          (glfw:set-scroll-callback 'scroll-callback)
           (glfw:set-window-position-callback 'window-position-callback)
           (glfw:set-window-size-callback 'window-size-callback)
           (setf *window-size* (glfw:get-window-size))
@@ -769,13 +809,15 @@
           (update-status-bar (status-bar *scene-view*)
                              :view-width (first *window-size*) :view-height (second *window-size*))
           (initial-text-engine-setup)
-          (loop until (glfw:window-should-close-p)
+          (setf *closing?* nil)
+          (loop until (and (glfw:window-should-close-p) (really-close?))
                 do (when *ui-interactive-mode*          ;interactive mode do idle
                      (update-scene-interactor (scene *scene-view*) nil nil))
+                do (update-gl-3d-viewport)       ;scale can change between monitors
                 do (draw-scene-view *scene-view*)
                 do (update-status-bar-for-scene)
                 do (glfw:swap-buffers)
-                do (glfw:poll-events)))))))
+                do (glfw:poll-events))))))))
 
 ;;; does not return a useful value
 (defmacro with-clear-scene (&body body)

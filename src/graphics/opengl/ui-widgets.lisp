@@ -4,21 +4,21 @@
 
 (defparameter *ui-clip-rect* nil)
 
-(defparameter *ui-popup-menu-width* 200)
-(defparameter *ui-button-item-width* 200)
+(defparameter *ui-popup-menu-width* 260)
+(defparameter *ui-button-item-width* 260)
 (defparameter *ui-button-item-height* 25)
 (defparameter *ui-default-padding* 20)
 (defparameter *ui-default-spacing* 5)
 
 (defparameter *ui-border-width* 1)
-(defparameter *ui-border-color* (c! 0 0 0))
+(defparameter *ui-border-color* (theme-color :ink))
 (defparameter *ui-highlight-border-width* 4)
-(defparameter *ui-highlight-border-color* (c! 0 0 1))
+(defparameter *ui-highlight-border-color* (theme-color :selection))
 
 (defparameter *ui-keyboard-focus* nil)
 
-;;; TODO -- temporary, query font later
-(defparameter *ui-font-width* 7.3)
+;;; measured from the font when it is loaded, see LOAD-UI-FONT
+(defparameter *ui-font-width* 8.43)
 (defparameter *ui-font-height* 16)
 
 ;;;; utils ====================================================================
@@ -70,7 +70,7 @@
   ((ui-name nil)
    (ui-parent nil)
    (bg-color (c! 0 0 0 0))
-   (fg-color (c! 0 0 0 1))
+   (fg-color (theme-color :ink))
    (is-visible? t)
    (draw-border? t)
    (is-active? nil)
@@ -133,7 +133,7 @@
   ((key-text ""))
   (:default-initargs
    :draw-border? t
-   :bg-color (c! 0.7 0.7 0.7 0.8)
+   :bg-color (theme-color :bar 0.9)
    :is-active? t))
 
 (defmethod set-width-for-text ((view ui-button-item))
@@ -143,7 +143,7 @@
 
 (defclass-kons-9 ui-check-box-item (ui-label-item)
   ((is-pushed? nil)
-   (check-bg-color (c! 0.7 0.7 0.7 0.8)))
+   (check-bg-color (theme-color :bar 0.9)))
   (:default-initargs
    :draw-border? nil
    :is-active? t))
@@ -191,7 +191,7 @@
    (mark-position 0))
   (:default-initargs
    :draw-border? t
-   :bg-color (c! 1 1 1 1)
+   :bg-color (theme-color :field)
    :is-active? t
    :can-have-keyboard-focus? t))
 
@@ -337,7 +337,7 @@
 (defclass-kons-9 ui-menu-item (ui-button-item)
   ()
   (:default-initargs
-   :bg-color (c! 0.8 0.8 0.8 0.5)))
+   :bg-color (theme-color :bar 0.7)))
 
 ;;;; ui-group ==============================================================
 
@@ -587,7 +587,7 @@
   ()
   (:default-initargs
    :is-visible? t
-   :bg-color (c! 0.8 0.8 0.8 0.8)))
+   :bg-color (theme-color :paper 0.95)))
 
 (defun make-message-box (message-text &optional (ok-button-text "OK"))
   (let* ((box (make-instance 'ui-message-box
@@ -616,7 +616,7 @@
   ()
   (:default-initargs
    :is-visible? t
-   :bg-color (c! 0.8 0.8 0.8 0.8)))
+   :bg-color (theme-color :paper 0.95)))
 
 (defun make-dialog-box (contents &optional (ok-button-text "OK") (cancel-button-text "Cancel"))
   (let* ((box (make-instance 'ui-dialog-box
@@ -773,7 +773,7 @@
   ((scene-view nil))
   (:default-initargs
    :is-visible? t
-   :bg-color (c! 1 1 1 0.5)))
+   :bg-color (theme-color :bar 0.9)))
 
 (defun make-status-bar ()
   (let* ((status-bar (make-instance 'ui-status-bar :ui-x 0 :ui-h (* 2 *ui-button-item-height*))))
@@ -820,7 +820,7 @@
   ((choice-button nil))
   (:default-initargs
    :is-visible? nil
-   :bg-color (c! .8 .8 .8 1.0)          ;opaque as we may draw over other widgets
+   :bg-color (theme-color :paper)          ;opaque as we may draw over other widgets
    :layout :vertical
    :spacing 0
    :padding 0
@@ -856,7 +856,7 @@
   ((command-table nil))
   (:default-initargs
    :is-visible? nil
-   :bg-color (c! 1 1 1 0.5)
+   :bg-color (theme-color :paper 0.7)
    :layout :vertical
    :spacing 0
    :padding 0))
@@ -979,7 +979,7 @@
                                     (toggle-selection (scene (data view))
                                                       (data view))
                                     (setf (bg-color view) (if (is-selected? (data view))
-                                                              (c! 0.8 0.2 0.2 0.5)
+                                                              (theme-color :selection 0.5)
                                                               (c! 0 0 0 0))))))))
                                     ;; update context menu if applicable
                                     ;; (update-active-dynamic-command-table)
@@ -1024,7 +1024,7 @@
                                            (+ 20 (text-padding view)))
                                   :ui-h *ui-button-item-height*
                                   :bg-color (if (is-selected? child)
-                                                (c! 0.8 0.2 0.2 0.5)
+                                                (theme-color :selection 0.5)
                                                 (c! 0 0 0 0))
                                   :text-padding (+ 20 (text-padding view))
                                   :data child
@@ -1052,7 +1052,7 @@
    (data-accessor-fn nil)
    (items-show-children '()))
   (:default-initargs
-   :bg-color (c! 1 1 1 0.75)
+   :bg-color (theme-color :paper 0.85)
    :layout :vertical
    :justification :left/top
    :spacing 0
@@ -1095,7 +1095,7 @@
                       (item (make-instance (outliner-item-class view)
                                            :ui-h *ui-button-item-height*
                                            :bg-color (if (is-selected? entry)
-                                                         (c! 0.8 0.2 0.2 0.5)
+                                                         (theme-color :selection 0.5)
                                                          (c! 0 0 0 0))
                                            :data entry
                                            :text text
@@ -1129,7 +1129,7 @@
 (defclass-kons-9 ui-inspector (ui-sequence-viewer)
   ((obj nil))
   (:default-initargs
-   :bg-color (c! 1 1 1 0.75)
+   :bg-color (theme-color :paper 0.85)
    :layout :vertical
    :justification :left/top
    :spacing 0
@@ -1252,7 +1252,7 @@
         (x-hi (max x0 x1))
         (y-lo (+ y 3))
         (y-hi (- (+ y *ui-button-item-height*) 4)))
-    (gl:color 0.7 0.7 1.0 1.0)
+    (gl-set-color (theme-color :bar))
     (draw-rect-fill x-lo y-lo (- x-hi x-lo) (- y-hi y-lo))))
 
 (defun draw-cursor (x y)
@@ -1261,7 +1261,7 @@
         (y0 (+ y 5))
         (y1 (- (+ y *ui-button-item-height*) 4)))
     (when (not (ui-is-clipped? x0 y0 x1 y1))
-      (gl:color 0.0 0.0 0.0 1.0)
+      (gl-set-color (theme-color :ink))
       (gl:line-width *ui-border-width*)
       (gl:begin :lines)
       (gl:vertex x y0)
@@ -1273,7 +1273,7 @@
       (gl:end))))
 
 (defmethod draw-title-bar ((view ui-group) x-offset y-offset)
-  (gl:color 0.4 0.4 0.4 0.8)
+  (gl-set-color (theme-color :title 0.95))
   (with-accessors ((fg fg-color) (x ui-x) (y ui-y) (w ui-w))
       view
     ;; fill
@@ -1283,7 +1283,7 @@
     (draw-rect-border (+ x x-offset) (+ y y-offset) w *ui-button-item-height*)
     ;; title
     (render-text (+ (ui-centered-text-x (title view) w) x x-offset)
-                 (+ 16 y y-offset) (title view) :color #xffffffff)))
+                 (+ 16 y y-offset) (title view) :color (theme-text-color :paper))))
 
   
 (defmethod draw-ui-view ((view ui-view) x-offset y-offset)
