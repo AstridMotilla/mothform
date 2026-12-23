@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=MOTHFORM
+GenericName=3D Shapes
+GenericName[es]=Formas 3D
+Comment=Place shapes on paper and change them with sliders
+Comment[es]=Pon formas sobre papel y cámbialas con controles
+Exec=mothform
+Icon=xyz.geometridae.mothform
+Terminal=false
+Categories=Graphics;3DGraphics;
+Keywords=3D;model;shapes;print;
+StartupWMClass=xyz.geometridae.mothform
+StartupNotify=true

@@ -7,3 +7,7 @@
 /icon-previews/
 /layout-previews/
 /theme-previews.png
+
+# made by flatpak/make-flatpak.sh
+/MOTHFORM.flatpak
+/flatpak/lisp-libraries/

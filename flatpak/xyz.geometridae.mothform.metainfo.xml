@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>xyz.geometridae.mothform</id>
+  <name>MOTHFORM</name>
+  <summary>Make small 3D things from simple shapes</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="xyz.geometridae">
+    <name>Astrid Motilla</name>
+  </developer>
+  <description>
+    <p>MOTHFORM is a light and easy 3D program. Drag balls, boxes, rings and cones onto a sheet of paper, then move, turn, resize and group them.</p>
+    <p>Save your scenes, take a picture, or export them for Blender and 3D printing. It is based on kons-9 by Kaveh Kardan.</p>
+  </description>
+  <launchable type="desktop-id">xyz.geometridae.mothform.desktop</launchable>
+  <url type="homepage">https://geometridae.xyz</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1" date="2026-12-23"/>
+  </releases>
+</component>

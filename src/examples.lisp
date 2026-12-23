@@ -7,8 +7,11 @@
 
 (defvar *examples* :unread)    ;list of (name path width height triangles)
 
+;; found while loading: the packaged program cannot ask ASDF later
+(defparameter *program-folder* (asdf:system-source-directory "kons-9"))
+
 (defun example-files ()
-  (sort (directory (merge-pathnames "examples/*.moth" (asdf:system-source-directory "kons-9")))
+  (sort (directory (merge-pathnames "examples/*.moth" *program-folder*))
         #'string< :key #'pathname-name))
 
 (defun example-name (path)
@@ -68,16 +71,20 @@ its faces from back to front, each as (color (x y) ...)."
 
 ;;;; the last page without a name ----------------------------------------------
 
-(defvar *last-page-path*
-  (merge-pathnames ".local/share/mothform/last-page.moth" (user-homedir-pathname)))
+(defvar *last-page-path* nil)  ;somewhere else than usual, for testing
+
+(defun last-page-path ()
+  (or *last-page-path*
+      (merge-pathnames ".local/share/mothform/last-page.moth" (user-homedir-pathname))))
+
 (defvar *last-page* :unread)   ;its card
 
 (defun keep-page ()
   "Keep the page for next time. Returns true if that worked."
   (handler-case
       (let ((text (scene-text)))
-        (ensure-directories-exist *last-page-path*)
-        (with-open-file (out *last-page-path* :direction :output :if-exists :rename-and-delete
+        (ensure-directories-exist (last-page-path))
+        (with-open-file (out (last-page-path) :direction :output :if-exists :rename-and-delete
                                               :external-format :utf-8)
           (format out ";;; MOTHFORM: the last page that was not saved~%~a" text))
         (setf *last-page* :unread)
@@ -86,7 +93,7 @@ its faces from back to front, each as (color (x y) ...)."
 
 (defun last-page ()
   (when (eq *last-page* :unread)
-    (setf *last-page* (when (probe-file *last-page-path*) (page-card "Last time" *last-page-path*))))
+    (setf *last-page* (when (probe-file (last-page-path)) (page-card "Last time" (last-page-path)))))
   *last-page*)
 
 ;;;; starting a page -----------------------------------------------------------

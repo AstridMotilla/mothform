@@ -758,7 +758,8 @@ Call after GLFW starts and before the window is made. Needs GLFW 3.4."
   (multiple-value-bind (major minor) (%glfw:get-version)
     (when (or (> major 3) (and (= major 3) (>= minor 4)))
       (loop for hint in '(#x00026001 #x00024001 #x00024002) ;Wayland app id, X11 class and name
-            do (cffi:foreign-funcall "glfwWindowHintString" :int hint :string "mothform" :void)))))
+            do (cffi:foreign-funcall "glfwWindowHintString" :int hint
+                                    :string (or (uiop:getenvp "FLATPAK_ID") "mothform") :void)))))
 
 (defun show-window (scene &optional (command-table nil))
   ;; XXX TODO assert that this is running on the main thread.

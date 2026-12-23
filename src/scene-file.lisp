@@ -121,8 +121,20 @@
     (error (e) (note "Could not open that file")
       (format t "~&Could not open ~a: ~a~%" path e) nil)))
 
+(defun documents-folder ()
+  "The user's documents folder, which has another name in other languages."
+  (let* ((home (user-homedir-pathname))
+         (start "XDG_DOCUMENTS_DIR=\"$HOME/")
+         (line (ignore-errors
+                (find-if (lambda (line) (uiop:string-prefix-p start line))
+                         (uiop:read-file-lines (merge-pathnames ".config/user-dirs.dirs" home)))))
+         (name (when line (string-trim "/" (subseq line (length start) (position #\" line :from-end t))))))
+    (merge-pathnames (uiop:parse-native-namestring
+                      (format nil "~a/" (if (member name '(nil "") :test #'equal) "Documents" name)))
+                     home)))
+
 (defun scenes-folder ()
-  (ensure-directories-exist (merge-pathnames "Documents/MOTHFORM/" (user-homedir-pathname))))
+  (ensure-directories-exist (merge-pathnames "MOTHFORM/" (documents-folder))))
 
 (defun suggested-path (saving? type)
   (cond ((and *scene-file* (equal type "moth")) *scene-file*)
@@ -138,7 +150,8 @@
                       (list "kdialog" "--title" title
                             (if saving? "--getsavefilename" "--getopenfilename")
                             start description)
-                      (append (list "zenity" "--file-selection" "--title" title "--filename" start)
+                      (append (list "zenity" "--file-selection" "--title" title "--filename" start
+                                    "--file-filter" (format nil "~a | *.~a" description type))
                               (when saving? (list "--save" "--confirm-overwrite")))))
          (answer (string-trim '(#\Newline #\Return)
                               (uiop:run-program command :ignore-error-status t :output :string))))

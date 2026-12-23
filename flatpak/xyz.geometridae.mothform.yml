@@ -1,0 +1,76 @@
+# How to build the MOTHFORM Flatpak. Run make-flatpak.sh, which gathers the
+# Lisp libraries first; the build itself does not use the network.
+app-id: xyz.geometridae.mothform
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: mothform
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc            # needed by X11
+  - --device=dri           # 3D graphics
+  - --filesystem=home      # open, save and export anywhere in the home folder
+
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - /lisp
+  - '*.a'
+  - '*.la'
+
+modules:
+  - name: glfw
+    buildsystem: cmake-ninja
+    config-opts: [-DBUILD_SHARED_LIBS=ON, -DGLFW_BUILD_EXAMPLES=OFF, -DGLFW_BUILD_TESTS=OFF, -DGLFW_BUILD_DOCS=OFF, -DCMAKE_INSTALL_LIBDIR=lib]
+    sources:
+      - type: archive
+        url: https://github.com/glfw/glfw/releases/download/3.4/glfw-3.4.zip
+        sha256: b5ec004b2712fd08e8861dc271428f048775200a2df719ccf575143ba749a3e9
+
+  - name: glu
+    buildsystem: meson
+    config-opts: [--libdir=lib]
+    sources:
+      - type: archive
+        url: https://archive.mesa3d.org/glu/glu-9.0.3.tar.xz
+        sha256: bd43fe12f374b1192eb15fe20e45ff456b9bc26ab57f0eee919f96ca0f8a330f
+
+  - name: sbcl             # the Lisp, only needed while building
+    buildsystem: simple
+    build-commands:
+      - INSTALL_ROOT=/app/lisp sh install.sh
+    sources:
+      - type: archive
+        url: https://downloads.sourceforge.net/project/sbcl/sbcl/2.6.10/sbcl-2.6.10-x86-64-linux-binary.tar.bz2
+        sha256: 96e26b0be3aa6ca2a3f03dfd5fc117647fffb96790a9c235e8dcf27df2eba726
+
+  - name: mothform
+    buildsystem: simple
+    build-options:
+      no-debuginfo: true
+      strip: false         # stripping would cut the Lisp out of the program
+    build-commands:
+      - mkdir -p /app/share/mothform /app/bin
+      - cp -r kons-9.asd LICENSE src lib data examples /app/share/mothform/
+      # another HOME, so that the name of your own folder does not end up in the program
+      - HOME=/tmp/build USER=build LOGNAME=build SBCL_HOME=/app/lisp/lib/sbcl /app/lisp/bin/sbcl --non-interactive --no-userinit --load build.lisp
+      - find /app/share/mothform -name '*.fasl' -delete
+      - install -Dm644 LICENSE /app/share/licenses/xyz.geometridae.mothform/LICENSE
+      - install -Dm644 mothform.svg /app/share/icons/hicolor/scalable/apps/xyz.geometridae.mothform.svg
+      - install -Dm644 xyz.geometridae.mothform.desktop -t /app/share/applications
+      - install -Dm644 xyz.geometridae.mothform.metainfo.xml -t /app/share/metainfo
+    sources:
+      - {type: file, path: ../kons-9.asd}
+      - {type: file, path: ../LICENSE}
+      - {type: file, path: ../mothform.svg}
+      - {type: dir, path: ../src, dest: src}
+      - {type: dir, path: ../lib, dest: lib}
+      - {type: dir, path: ../data, dest: data}
+      - {type: dir, path: ../examples, dest: examples}
+      - {type: file, path: build.lisp}
+      - {type: file, path: xyz.geometridae.mothform.desktop}
+      - {type: file, path: xyz.geometridae.mothform.metainfo.xml}
+      - {type: dir, path: lisp-libraries, dest: lisp-libraries}
